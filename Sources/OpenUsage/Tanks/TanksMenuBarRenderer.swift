@@ -10,12 +10,35 @@ import SwiftUI
 /// a dark or wallpaper-tinted bar, black on a light one). An earlier version painted the attention
 /// state system red in colour; on his dark-blue menu bar that was barely legible (2026-09-26), and
 /// no fixed colour reads on every wallpaper, so attention is carried by shape instead.
+/// Usage level is carried by colour (his ask 2026-11-05): yellow from 80%, red from 95%, see `tint`.
 @MainActor
 enum TanksMenuBarRenderer {
     struct Content: Equatable {
         var fill: Double?
         var attention: Bool
         var stale: Bool
+    }
+
+    /// Usage levels, his ask 2026-11-05: "Make this icon yellow after 80% and red after 95%".
+    /// Judged on the rounded percentage the label shows, so the colour never disagrees with the
+    /// number beside it. A tinted level draws the glyph in that colour as a non-template image: the
+    /// status button ignores `contentTintColor` on a template (tried 2026-11-05, it drew black).
+    enum Level: Equatable { case normal, high, critical }
+
+    static func level(for fill: Double?) -> Level {
+        guard let fill else { return .normal }
+        let percent = Int((fill * 100).rounded())
+        if percent >= 95 { return .critical }
+        if percent >= 80 { return .high }
+        return .normal
+    }
+
+    static func tint(for fill: Double?) -> NSColor? {
+        switch level(for: fill) {
+        case .normal: nil
+        case .high: .systemYellow
+        case .critical: .systemRed
+        }
     }
 
     private static var last: (content: Content, image: NSImage)?
@@ -31,7 +54,7 @@ enum TanksMenuBarRenderer {
         } else {
             image = MenuBarStripRenderer.fallbackIcon
         }
-        image.isTemplate = true
+        image.isTemplate = tint(for: content.fill) == nil
         image.accessibilityDescription = content.fill.map { "Tanks \(Int($0 * 100))%" } ?? "Tanks"
         last = (content, image)
         return image
@@ -41,7 +64,7 @@ enum TanksMenuBarRenderer {
         var content: Content
 
         var body: some View {
-            let color: Color = .black
+            let color: Color = TanksMenuBarRenderer.tint(for: content.fill).map { Color(nsColor: $0) } ?? .black
             HStack(spacing: 4) {
                 ZStack(alignment: .leading) {
                     RoundedRectangle(cornerRadius: 3).stroke(color, lineWidth: 1.5).frame(width: 18, height: 10)
