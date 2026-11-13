@@ -114,4 +114,18 @@ final class AdvisorTests: XCTestCase {
         XCTAssertFalse(spill?.notifies ?? true)
         XCTAssertNil(advice.first { $0.key.hasPrefix("switch-now:") })
     }
+
+    /// His 2026-11-02 complaint: a pool genuinely over 100% looked no different from one merely at
+    /// 100%, so the spillover note stayed an easy-to-miss info line.
+    func testCursorModelsOver100PercentEscalatesTheSpillNote() {
+        let advice = Advisor.advise([
+            cursor(.primary, active: true, auto: 1.4, api: 0.40),
+            cursor(.secondary, active: false, auto: 0.10, api: 0.21),
+        ], now: now)
+
+        let spill = advice.first { $0.key.hasPrefix("spills:cursor/primary:auto") }
+        XCTAssertEqual(spill?.severity, .warn, "\(advice.map(\.key))")
+        XCTAssertTrue(spill?.notifies ?? false)
+        XCTAssertTrue(spill?.text.contains("140%") ?? false, spill?.text ?? "")
+    }
 }

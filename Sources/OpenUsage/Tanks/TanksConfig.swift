@@ -24,17 +24,39 @@ struct TanksConfig: Sendable, Codable {
     var claudeMarkerNames = [AccountSlot.primary.rawValue: "konstantin", AccountSlot.secondary.rawValue: "admin"]
     var claudeSwitchTool = "~/.chief-data/code/bin/acc"
 
-    /// Each seat's monthly extra-usage cap in cents, read off the Trase org's member list
-    /// (2026-10-09) — the one signal every usage response already carries that tells the two
-    /// konstantin@trase.ai seats apart. `claude_account_switch`'s "already on X" check only reads
-    /// the marker file, never the token itself: found 2026-10-09 that admin's $2,500 token sat in
-    /// the live keychain item under a "konstantin" marker for days, valid and non-empty, so every
-    /// surface (including this one) reported konstantin as fine while showing admin's near-zero
-    /// usage. A mismatch here means the live item needs `claude` + `/login`, not a config change.
-    var claudeExpectedCapCents: [String: Int] = [
-        AccountSlot.primary.rawValue: 300_000,
-        AccountSlot.secondary.rawValue: 250_000,
+    /// Each seat's permanent Anthropic account UUID, from `/api/oauth/profile` (2026-11-09) —
+    /// `claude_account_switch`'s "already on X" check only reads the marker file, never the token
+    /// itself: found 2026-10-09 that admin's token sat in the live keychain item under a
+    /// "konstantin" marker for days, valid and non-empty, so every surface (including this one)
+    /// reported konstantin as fine while showing admin's usage. This used to compare each seat's
+    /// monthly extra-usage cap instead, which looked stable but is ordinary billing config: both
+    /// seats' caps dropped to $1,000 the same day (2026-11-09), which the cap check mistook for a
+    /// wrong-seat swap. The account UUID Anthropic assigns a seat never changes. A mismatch here
+    /// means the live item needs `claude` + `/login`, not a config change.
+    var claudeExpectedAccountID: [String: String] = [
+        AccountSlot.primary.rawValue: "0b7fdb16-5b9f-4a7e-89bb-5081d7b6908d", // konstantin@trase.ai
+        AccountSlot.secondary.rawValue: "dac58c3e-e8f2-4c03-8b1e-2c222ba79e2b", // admin-konstantin@trase.ai
     ]
+
+    /// `allowance_probe.py`'s own output for the signed-in Claude account, rewritten every 60s by
+    /// its launchd job (`com.konste.allowance_probe`, the fleet's allowance-brake input, which never
+    /// stops). Tanks reads this instead of calling `/api/oauth/usage` a second time for the active
+    /// account (2026-11-10): the endpoint admits roughly one read per two minutes per token, Tanks
+    /// and the probe share that one live token, and the two independent pollers collided
+    /// constantly — each one's call stealing the other's budget, so Tanks' own resulting 429s held
+    /// the active account's cards gray for up to an hour at a stretch, repeatedly, all day. A
+    /// missing, mismatched-account, marked-stale, or aged-out file falls back to Tanks' own fetch.
+    var claudeAllowanceProbeStatePath = "~/.chief-data/run/allowance-state.json"
+    /// Older than this (or the file marks itself stale), the probe's reading is skipped in favor of
+    /// Tanks' own fetch — covers the probe's launchd job being unloaded or crashed outright.
+    var claudeAllowanceProbeMaxAge: TimeInterval = 10 * 60
+    /// `allowance_probe.py`'s own backoff state after a 429: `next_allowed_at` is when its next call
+    /// is permitted. Tanks honors this for the active account too (2026-11-10, found by Chief) — a
+    /// direct fetch here almost certainly hits the same 429 on the same shared live token, and for
+    /// the two hours this went unhandled, each of Tanks' own failed 120s-cadence attempts most
+    /// likely reset the probe's 3600s penalty rather than letting it expire. A missing file or a
+    /// past `next_allowed_at` is not a backoff; Tanks fetches as normal.
+    var claudeAllowanceProbeBackoffPath = "~/.chief-data/run/state/allowance-probe-backoff.json"
 
     var codexLiveAuthPath = "~/.codex/auth.json"
     /// Tanks' own copies of `auth.json`, one per account; the one whose email is not in the live

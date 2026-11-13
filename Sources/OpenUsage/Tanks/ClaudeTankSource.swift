@@ -33,20 +33,30 @@ struct ClaudeTankSource: TankSource {
     }
 
     func fetch() async throws -> AccountReading {
+        if isActive() {
+            if let reading = allowanceProbeReading() { return reading }
+            if let backoff = allowanceProbeBackoffSeconds() {
+                throw TankSourceError.rateLimited(retryAfterSeconds: backoff)
+            }
+        }
+
         let service = keychainService
         let credentials = try loadCredentials(service: service)
         guard var oauth = credentials.claudeAiOauth, let token = oauth.accessToken, !token.isEmpty else {
             throw TankSourceError.notSignedIn("empty token in \(service.hasSuffix("credentials") ? "live" : "parked") item")
         }
         if needsRefresh(oauth) {
-            oauth = try await refresh(oauth)
+            oauth = try await refreshFreshest(service: service, fallback: oauth)
             try save(credentials, oauth: oauth, service: service)
         }
 
+        try await verifyIdentity(accessToken: oauth.accessToken ?? "")
+
         var response = try await client.fetchUsage(accessToken: oauth.accessToken ?? "", config: Self.prodConfig)
         if response.statusCode == 401 {
-            oauth = try await refresh(oauth)
+            oauth = try await refreshFreshest(service: service, fallback: oauth)
             try save(credentials, oauth: oauth, service: service)
+            try await verifyIdentity(accessToken: oauth.accessToken ?? "")
             response = try await client.fetchUsage(accessToken: oauth.accessToken ?? "", config: Self.prodConfig)
         }
         if response.statusCode == 429 {
@@ -54,7 +64,6 @@ struct ClaudeTankSource: TankSource {
         }
         guard (200..<300).contains(response.statusCode) else { throw TankSourceError.http(response.statusCode) }
         guard let body = ProviderParse.jsonObject(response.body) else { throw TankSourceError.invalidBody("not JSON") }
-        try Self.checkIdentity(body, account: account, config: config)
         return AccountReading(
             account: account,
             plan: ClaudeUsageMapper.formatPlan(subscriptionType: oauth.subscriptionType, rateLimitTier: oauth.rateLimitTier),
@@ -63,27 +72,67 @@ struct ClaudeTankSource: TankSource {
         )
     }
 
+    // MARK: - allowance_probe.py shortcut
+
+    /// Best-effort: reads `allowance_probe.py`'s own last reading for this account instead of
+    /// hitting the usage endpoint again. `nil` for any reason (file missing, wrong account, marked
+    /// stale, aged out, unrecognized schema) falls straight through to the normal fetch below.
+    private func allowanceProbeReading() -> AccountReading? {
+        guard let text = try? files.readTextIfPresent(config.claudeAllowanceProbeStatePath.expandingTilde),
+              let data = text.data(using: .utf8), let doc = ProviderParse.jsonObject(data)
+        else { return nil }
+        guard let docAccount = doc["account"] as? String,
+              docAccount.caseInsensitiveCompare(account.email) == .orderedSame,
+              doc["stale"] as? Bool != true
+        else { return nil }
+        guard let readAtText = doc["read_at"] as? String, let readAt = OpenUsageISO8601.date(from: readAtText),
+              now().timeIntervalSince(readAt) <= config.claudeAllowanceProbeMaxAge
+        else { return nil }
+
+        var tanks: [Tank] = []
+        if let t = Self.probeWindow(doc["five_hour"], key: "5-hour", label: "5-hour", period: Self.sessionSeconds) {
+            tanks.append(t)
+        }
+        if let t = Self.probeWindow(doc["weekly_all"], key: "week", label: "week", period: Self.weekSeconds) {
+            tanks.append(t)
+        }
+        if let scoped = doc["weekly_scoped"] as? [String: Any], let model = scoped["model"] as? String,
+           let t = Self.probeWindow(scoped, key: model.lowercased(), label: model, period: Self.weekSeconds) {
+            tanks.append(t)
+        }
+        if let credits = doc["credits"] as? [String: Any], credits["enabled"] as? Bool == true,
+           let usedMinor = ProviderParse.number(credits["used_minor"]) {
+            let limitMinor = ProviderParse.number(credits["limit_minor"]) ?? 0
+            tanks.append(Tank(
+                key: "credits", label: "credits (paid)", used: usedMinor / 100, limit: limitMinor / 100,
+                format: .dollars, isPaid: true
+            ))
+        }
+        guard !tanks.isEmpty else { return nil }
+        return AccountReading(account: account, plan: nil, tanks: tanks, fetchedAt: readAt)
+    }
+
+    private static func probeWindow(_ value: Any?, key: String, label: String, period: TimeInterval) -> Tank? {
+        guard let object = value as? [String: Any], let used = ProviderParse.number(object["percent"]) else { return nil }
+        let resets = (object["resets_at"] as? String).flatMap(OpenUsageISO8601.date(from:))
+        return Tank(key: key, label: label, used: used, limit: 100, format: .percent, resetsAt: resets, periodSeconds: period)
+    }
+
+    /// `nil` means no active backoff (file missing, unparsable, or `next_allowed_at` already past) —
+    /// the caller proceeds to its own fetch as normal. Otherwise the whole seconds still left to wait.
+    private func allowanceProbeBackoffSeconds() -> Int? {
+        guard let text = try? files.readTextIfPresent(config.claudeAllowanceProbeBackoffPath.expandingTilde),
+              let data = text.data(using: .utf8), let doc = ProviderParse.jsonObject(data),
+              let nextText = doc["next_allowed_at"] as? String, let next = OpenUsageISO8601.date(from: nextText)
+        else { return nil }
+        let remaining = next.timeIntervalSince(now())
+        return remaining > 0 ? Int(remaining.rounded(.up)) : nil
+    }
+
     // MARK: - Mapping
 
     static let sessionSeconds: TimeInterval = 5 * 3600
     static let weekSeconds: TimeInterval = 7 * 86400
-
-    /// A valid, non-expired token in the live keychain item can still belong to the wrong seat —
-    /// `claude_account_switch`'s idempotency check only reads the marker file (found 2026-10-09:
-    /// admin's token sat live under a "konstantin" marker for days, every number plausible, none
-    /// of them konstantin's). The monthly extra-usage cap is already in every response this source
-    /// fetches, and it differs per seat, so this catches the mismatch for free.
-    static func checkIdentity(_ body: [String: Any], account: TankAccount, config: TanksConfig) throws {
-        guard let expected = config.claudeExpectedCapCents[account.id.slot.rawValue],
-              let extra = body["extra_usage"] as? [String: Any],
-              let limitCents = ProviderParse.number(extra["monthly_limit"])
-        else { return }
-        guard Int(limitCents) == expected else {
-            throw TankSourceError.notSignedIn(
-                "live keychain item is the wrong seat (cap $\(Int(limitCents) / 100), expected $\(expected / 100) for \(account.email)) — run claude then /login"
-            )
-        }
-    }
 
     static func tanks(from body: [String: Any]) -> [Tank] {
         var tanks: [Tank] = []
@@ -126,6 +175,26 @@ struct ClaudeTankSource: TankSource {
         return Date(timeIntervalSince1970: abs(number) < 1e10 ? number : number / 1000)
     }
 
+    /// A valid, non-expired token in the live keychain item can still belong to the wrong seat —
+    /// `claude_account_switch`'s idempotency check only reads the marker file (found 2026-10-09:
+    /// admin's token sat live under a "konstantin" marker for days). Verified by account UUID
+    /// (`/api/oauth/profile`), permanent per seat, not the monthly extra-usage cap: that cap is
+    /// ordinary billing config and moves on its own (found 2026-11-09 — both seats' caps dropped
+    /// to $1,000 the same day, which a cap-based check mistook for a wrong-seat swap). Best-effort:
+    /// a profile-fetch hiccup doesn't block a usage reading that otherwise works.
+    private func verifyIdentity(accessToken: String) async throws {
+        guard let expected = config.claudeExpectedAccountID[account.id.slot.rawValue] else { return }
+        let response = try? await client.fetchProfile(accessToken: accessToken, config: Self.prodConfig)
+        guard let response, (200..<300).contains(response.statusCode),
+              let profile = try? ClaudeUsageClient.decodeProfile(response)
+        else { return }
+        guard profile.account.uuid.caseInsensitiveCompare(expected) == .orderedSame else {
+            throw TankSourceError.notSignedIn(
+                "live keychain item is the wrong seat (account \(profile.account.uuid), expected \(expected) for \(account.email)) — run claude then /login"
+            )
+        }
+    }
+
     // MARK: - Credentials
 
     private func loadCredentials(service: String) throws -> ClaudeCredentialsFile {
@@ -148,6 +217,20 @@ struct ClaudeTankSource: TankSource {
     private func needsRefresh(_ oauth: ClaudeOAuth) -> Bool {
         guard let expiresAt = oauth.expiresAt else { return false }
         return expiresAt - now().timeIntervalSince1970 * 1000 <= 5 * 60 * 1000
+    }
+
+    /// Re-reads the keychain item right before refreshing: `claude_account_switch` or the real
+    /// `claude` CLI can rotate this same item between our read at the top of `fetch()` and here, and
+    /// sending its superseded refresh_token races whatever the live item already holds — Anthropic's
+    /// reuse detection then revokes the whole token family, which is permanent and un-self-healing
+    /// (found 2026-11-09: an account switch took out both Claude accounts for days). Mirrors Codex's
+    /// `reloadLiveAuth` guard against the identical class of race.
+    private func refreshFreshest(service: String, fallback: ClaudeOAuth) async throws -> ClaudeOAuth {
+        let live = (try? loadCredentials(service: service))?.claudeAiOauth
+        if let live, let liveToken = live.accessToken, !liveToken.isEmpty, !needsRefresh(live) {
+            return live
+        }
+        return try await refresh(live ?? fallback)
     }
 
     private func refresh(_ oauth: ClaudeOAuth) async throws -> ClaudeOAuth {

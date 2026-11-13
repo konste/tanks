@@ -151,18 +151,32 @@ enum Advisor {
     private static func poolAdvice(active: AccountAssessment, projection: TankProjection, crossesAt: Date,
                                    fallback: SamePoolFallback, spare: TankProjection, now: Date) -> Advice {
         let tank = projection.tank
+        // Strictly past the cap, not merely at it — a pool landing exactly on 100% is the ordinary
+        // "spent" case this advice already covered quietly; the escalation is for Cursor actually
+        // reporting a percentage above 100 (its API does), which used to look identical to 100%.
+        let over = tank.fill > 1
         let urgent = projection.fill >= switchNowFill || crossesAt.timeIntervalSince(now) <= switchNowMinutes
-        let when = projection.crossesAt == nil
-            ? "is at \(Fmt.percent(projection.fill))"
-            : "hits 100% at \(Fmt.clock(crossesAt))"
+        // `projection.fill` caps at 100% for the bar's own math; the advice line names the real
+        // number once a pool is actually over, so "over 100%" reads as the alarming fact it is
+        // rather than a flat "100%" indistinguishable from merely full (his 2026-11-02 ask).
+        let when = over
+            ? "is at \(Fmt.percent(tank.fill))"
+            : projection.crossesAt == nil
+                ? "is at \(Fmt.percent(projection.fill))"
+                : "hits 100% at \(Fmt.clock(crossesAt))"
         let head = "\(vendor(active)) / \(active.account.label) \(tank.label) \(when) — \(spare.tank.label) at \(Fmt.percent(spare.fill))."
         let stamp = Fmt.windowStamp(tank)
         if fallback.automatic {
+            // Still under the limit: a quiet heads-up that it will spill on its own. Already over:
+            // the spill is happening now, not a projection — that is the case he found too easy to
+            // miss, so it gets warn severity and a notification like every other active condition.
             return Advice(
                 key: "spills:\(active.account.id):\(tank.key):\(stamp)",
-                severity: .info, vendor: active.account.id.vendor,
-                text: head + " Past 100% the work draws on \(spare.tank.label) by itself.",
-                detail: burnDetail(projection)
+                severity: over ? .warn : .info, vendor: active.account.id.vendor,
+                text: head + (over
+                    ? " Over 100% — the overflow is now drawing on \(spare.tank.label)."
+                    : " Past 100% the work draws on \(spare.tank.label) by itself."),
+                detail: burnDetail(projection), notifies: over
             )
         }
         let tail = projection.fill >= 1
