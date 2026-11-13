@@ -1,5 +1,67 @@
 import Foundation
 
+/// The upstream v0.8.0 merge (2026-11-12) retired the old multi-source `ClaudeAuthStore` /
+/// `ClaudeCredentials` stack in favor of its new `AccountProviderRuntime`/`ClaudeSession` system —
+/// this source never used that stack (it reads two specific named keychain items directly, not a
+/// probed multi-source candidate list), so it keeps its own minimal copy of just the OAuth
+/// document/config/refresh-response shapes the deleted files used to provide.
+struct ClaudeOAuthConfig: Hashable, Sendable {
+    var usageURL: URL
+    var refreshURL: URL
+    var clientID: String
+}
+
+struct ClaudeOAuth: Codable, Hashable, Sendable {
+    var accessToken: String?
+    var refreshToken: String?
+    var expiresAt: Double?
+    var subscriptionType: String?
+    var rateLimitTier: String?
+    var scopes: [String]?
+}
+
+/// Claude Code owns this document, including MCP logins and fields Tanks does not know about. Keep
+/// its original JSON alongside the typed view rather than re-encoding that partial model.
+struct ClaudeCredentialsFile: Hashable, Sendable {
+    let claudeAiOauth: ClaudeOAuth?
+    private let document: Data
+
+    init?(data: Data) {
+        struct OAuthFields: Decodable {
+            var claudeAiOauth: ClaudeOAuth?
+        }
+        guard let fields = try? JSONDecoder().decode(OAuthFields.self, from: data) else { return nil }
+        claudeAiOauth = fields.claudeAiOauth
+        document = data
+    }
+
+    func mergingRotatedOAuth(_ oauth: ClaudeOAuth) throws -> String {
+        guard var object = try JSONSerialization.jsonObject(with: document) as? [String: Any],
+              var storedOAuth = object["claudeAiOauth"] as? [String: Any]
+        else { throw TankSourceError.refreshFailed("credentials changed") }
+        // These are the only fields returned by the refresh endpoint. Leave metadata, unknown
+        // nested fields, and every other credential in the document untouched.
+        if let accessToken = oauth.accessToken { storedOAuth["accessToken"] = accessToken }
+        if let refreshToken = oauth.refreshToken { storedOAuth["refreshToken"] = refreshToken }
+        if let expiresAt = oauth.expiresAt { storedOAuth["expiresAt"] = expiresAt }
+        object["claudeAiOauth"] = storedOAuth
+        let data = try JSONSerialization.data(withJSONObject: object)
+        return String(decoding: data, as: UTF8.self)
+    }
+}
+
+struct ClaudeRefreshResponse: Decodable, Hashable, Sendable {
+    var accessToken: String
+    var refreshToken: String?
+    var expiresIn: Double?
+
+    enum CodingKeys: String, CodingKey {
+        case accessToken = "access_token"
+        case refreshToken = "refresh_token"
+        case expiresIn = "expires_in"
+    }
+}
+
 /// Claude Code subscription usage for one account, read with that account's own OAuth token.
 ///
 /// The signed-in account's token is the live `Claude Code-credentials` keychain item; the other
@@ -60,16 +122,31 @@ struct ClaudeTankSource: TankSource {
             response = try await client.fetchUsage(accessToken: oauth.accessToken ?? "", config: Self.prodConfig)
         }
         if response.statusCode == 429 {
-            throw TankSourceError.rateLimited(retryAfterSeconds: ClaudeUsageMapper.parseRetryAfterSeconds(response, now: now()))
+            let retryAfter = response.retryAfter(now: now()).map { Int($0.rounded(.up)) }
+            throw TankSourceError.rateLimited(retryAfterSeconds: retryAfter)
         }
         guard (200..<300).contains(response.statusCode) else { throw TankSourceError.http(response.statusCode) }
         guard let body = ProviderParse.jsonObject(response.body) else { throw TankSourceError.invalidBody("not JSON") }
         return AccountReading(
             account: account,
-            plan: ClaudeUsageMapper.formatPlan(subscriptionType: oauth.subscriptionType, rateLimitTier: oauth.rateLimitTier),
+            plan: Self.formatPlan(subscriptionType: oauth.subscriptionType, rateLimitTier: oauth.rateLimitTier),
             tanks: Self.tanks(from: body),
             fetchedAt: now()
         )
+    }
+
+    /// Upstream's `AccountProviderRuntime` refactor (v0.8.0) replaced the stored-login plan label with
+    /// one derived from a live profile fetch; Tanks still formats straight from the stored OAuth
+    /// document, so this keeps the small formatter the deleted `ClaudeUsageMapper.formatPlan` provided.
+    private static func formatPlan(subscriptionType: String?, rateLimitTier: String?) -> String? {
+        guard let raw = subscriptionType?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
+            return nil
+        }
+        let base = raw.titleCased(separator: { $0 == " " }, lowercasingTail: true)
+        guard let tier = rateLimitTier, let match = tier.range(of: #"\d+x"#, options: .regularExpression) else {
+            return base
+        }
+        return "\(base) \(tier[match])"
     }
 
     // MARK: - allowance_probe.py shortcut
@@ -184,7 +261,7 @@ struct ClaudeTankSource: TankSource {
     /// a profile-fetch hiccup doesn't block a usage reading that otherwise works.
     private func verifyIdentity(accessToken: String) async throws {
         guard let expected = config.claudeExpectedAccountID[account.id.slot.rawValue] else { return }
-        let response = try? await client.fetchProfile(accessToken: accessToken, config: Self.prodConfig)
+        let response = try? await client.fetchProfile(accessToken: accessToken)
         guard let response, (200..<300).contains(response.statusCode),
               let profile = try? ClaudeUsageClient.decodeProfile(response)
         else { return }

@@ -71,7 +71,18 @@ enum AppLog {
 
     /// Cached level floor (severity ordinal), guarded by a lock so any isolation can read it cheaply.
     private static let levelLock = NSLock()
-    private nonisolated(unsafe) static var cachedSeverity = LogLevelSetting.fallback.severity
+    private nonisolated(unsafe) static var cachedSeverity = Level.info.rawValue
+
+    /// `LogLevelSetting`'s own verbosity ordinal is private to that type; this maps its cases onto
+    /// the matching `Level` severity.
+    private static func severity(for setting: LogLevelSetting) -> Int {
+        switch setting {
+        case .error: Level.error.rawValue
+        case .warn: Level.warn.rawValue
+        case .info: Level.info.rawValue
+        case .debug: Level.debug.rawValue
+        }
+    }
 
     /// Per-category `os.Logger` cache, guarded by its own lock.
     private static let loggerLock = NSLock()
@@ -99,13 +110,13 @@ enum AppLog {
     /// Re-read the persisted level into the cache. Invoked from the Settings picker `.onChange` so a
     /// level change applies live with no restart (mirrors Tauri's `log::set_max_level`).
     static func reloadLevel() {
-        apply(LogLevelSetting.current.severity)
+        apply(severity(for: LogLevelSetting.current))
     }
 
     /// Apply a level directly, bypassing `UserDefaults`. The seam tests use to exercise the gate
     /// without racing on global `UserDefaults.standard` state.
     static func reloadLevel(_ level: LogLevelSetting) {
-        apply(level.severity)
+        apply(severity(for: level))
     }
 
     private static func apply(_ severity: Int) {
@@ -122,12 +133,16 @@ enum AppLog {
     static func warn(_ tag: String, _ message: @autoclosure () -> String) { emit(.warn, tag, message) }
     static func info(_ tag: String, _ message: @autoclosure () -> String) { emit(.info, tag, message) }
     static func debug(_ tag: String, _ message: @autoclosure () -> String) { emit(.debug, tag, message) }
+    /// Same visibility as `info`; kept distinct at call sites for lines that mark a one-time event
+    /// (a migration, a batch boundary) rather than routine detail.
+    static func notice(_ tag: String, _ message: @autoclosure () -> String) { emit(.info, tag, message) }
 
     // Convenience overloads for the typed tags (the common case).
     static func error(_ tag: LogTag, _ message: @autoclosure () -> String) { emit(.error, tag.rawValue, message) }
     static func warn(_ tag: LogTag, _ message: @autoclosure () -> String) { emit(.warn, tag.rawValue, message) }
     static func info(_ tag: LogTag, _ message: @autoclosure () -> String) { emit(.info, tag.rawValue, message) }
     static func debug(_ tag: LogTag, _ message: @autoclosure () -> String) { emit(.debug, tag.rawValue, message) }
+    static func notice(_ tag: LogTag, _ message: @autoclosure () -> String) { emit(.info, tag.rawValue, message) }
 
     // MARK: - Emit
 

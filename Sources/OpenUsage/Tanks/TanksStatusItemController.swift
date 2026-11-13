@@ -54,6 +54,7 @@ final class TanksStatusItemController: NSObject {
         configurePanel()
         panel.onEscape = { [weak self] in self?.hidePanel() }
         container.onRequestClose = { [weak self] in self?.hidePanel() }
+        container.onRequestOpen = { [weak self] in self?.showPanel() }
         if let button = statusItem.button {
             button.target = self
             button.action = #selector(statusButtonClicked)

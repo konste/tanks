@@ -14,6 +14,9 @@ final class TanksContainer {
     /// Set by `TanksStatusItemController` to its `hidePanel`; the header's close button and the
     /// panel's Esc key both call this rather than reaching for AppKit themselves.
     @ObservationIgnored var onRequestClose: (() -> Void)?
+    /// Set by `TanksStatusItemController` to its `showPanel`; a tapped notification calls this to
+    /// bring the dashboard forward.
+    @ObservationIgnored var onRequestOpen: (() -> Void)?
     /// The last switch outcome, shown in the header for a while.
     private(set) var notice: String?
 
@@ -54,8 +57,8 @@ final class TanksContainer {
             let advice = store.visibleAdvice
             Task.detached(priority: .utility) { writer.write(states, advice: advice) }
         }
-        AppNotifications.shared.registerAsDelegate()
-        AppNotifications.shared.requestAuthorization()
+        AppNotifications.shared.registerAsDelegate(onTap: { [weak self] in self?.onRequestOpen?() })
+        Task { await AppNotifications.shared.requestAuthorization() }
         TanksLaunchAtLogin.seedOnce(launchAtLogin)
         store.start()
         reprojectTask = Task { [weak self] in

@@ -7,7 +7,7 @@ struct CodexTankSource: TankSource {
     var account: TankAccount
     var config: TanksConfig
     var files: TextFileAccessing = LocalTextFileAccessor()
-    var client = CodexUsageClient()
+    var client = CodexUsageClient(http: URLSessionHTTPClient())
     var now: @Sendable () -> Date = Date.init
 
     var liveAuthPath: String { config.codexLiveAuthPath.expandingTilde }
@@ -136,11 +136,10 @@ struct CodexTankSource: TankSource {
             throw TankSourceError.refreshFailed("no refresh token")
         }
         do {
-            let refreshed = try await client.refreshToken(refreshToken)
+            let grant = try await CodexLogin.refresh(refreshToken, http: client.http, now: now())
             var updated = tokens
-            updated.accessToken = refreshed.accessToken
-            if let r = refreshed.refreshToken, !r.isEmpty { updated.refreshToken = r }
-            if let id = refreshed.idToken, !id.isEmpty { updated.idToken = id }
+            updated.accessToken = grant.accessToken
+            if let r = grant.refreshToken, !r.isEmpty { updated.refreshToken = r }
             return updated
         } catch {
             throw TankSourceError.refreshFailed(error.localizedDescription)

@@ -17,10 +17,7 @@ let package = Package(
             dependencies: [],
             path: "Sources/OpenUsage",
             resources: [
-                .copy("Resources/ProviderIcons"),
-                .copy("Resources/pricing_supplement.json"),
-                .copy("Resources/pricing_litellm_snapshot.json"),
-                .copy("Resources/pricing_models_dev_snapshot.json")
+                .copy("Resources/ProviderIcons")
             ],
             swiftSettings: [
                 .swiftLanguageMode(.v6)

@@ -25,6 +25,11 @@ APP_VERSION="0.1.0"
 APP_BUILD="0.1.0"
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# The dev build is labelled by its commit ("dev (abc1234)" in the footer and About panel), so it never
+# carries a stale release number. Releases take their version from the tag; see script/release.sh.
+# A copy without Git history, such as an Amp Mac satellite's mirror of an orb, builds as "dev (unknown)".
+APP_VERSION="dev ($(git -C "$ROOT_DIR" rev-parse --short HEAD 2>/dev/null || echo unknown))"
+APP_BUILD="$(git -C "$ROOT_DIR" rev-list --count HEAD 2>/dev/null || echo 1)"
 DIST_DIR="$ROOT_DIR/dist"
 APP_BUNDLE="$DIST_DIR/$APP_DISPLAY.app"
 APP_CONTENTS="$APP_BUNDLE/Contents"
@@ -37,7 +42,8 @@ INFO_PLIST="$APP_CONTENTS/Info.plist"
 SIGN_ENTITLEMENTS="$ROOT_DIR/script/Tanks.entitlements.plist"
 ICONSET="$ROOT_DIR/assets/Tanks.iconset"
 
-pkill -x "$TARGET_NAME" >/dev/null 2>&1 || true
+# Stop only the dev builds staged here, never an installed OpenUsage with the same executable name.
+pkill -f "^$APP_BINARY" >/dev/null 2>&1 || true
 
 # The macOS 27 Command Line Tools default to the 27 SDK, whose SwiftUI expands @State through the
 # SwiftUIMacros compiler plugin; only Xcode ships that plugin, so a CLT-only Mac fails with
@@ -116,7 +122,7 @@ cat >"$INFO_PLIST" <<PLIST
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleShortVersionString</key>
-  <string>$APP_VERSION-dev</string>
+  <string>$APP_VERSION</string>
   <key>CFBundleVersion</key>
   <string>$APP_BUILD</string>
   <key>LSMinimumSystemVersion</key>
@@ -158,9 +164,27 @@ launch_app() {
   /usr/bin/open -n "$APP_BUNDLE"
 }
 
+# Every build with this bundle id shares one single-instance lock, so the copy launched here hands off
+# to one already running from another folder and quits.
+confirm_launch() {
+  sleep 1
+  pgrep -f "^$APP_BINARY" >/dev/null && return
+  for pid in $(pgrep -x "$TARGET_NAME"); do
+    running="$(ps -o comm= -p "$pid")"
+    running="${running%/Contents/MacOS/$TARGET_NAME}"
+    if [ "$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$running/Contents/Info.plist" 2>/dev/null)" = "$BUNDLE_ID" ]; then
+      echo "error: dist/$APP_DISPLAY.app quit because another $BUNDLE_ID build is running: $running" >&2
+      exit 1
+    fi
+  done
+  echo "error: dist/$APP_DISPLAY.app is not running" >&2
+  exit 1
+}
+
 case "$MODE" in
-  run)
+  run|verify)
     launch_app
+    confirm_launch
     echo "==> launched $APP_DISPLAY (dist/$APP_DISPLAY.app)"
     ;;
   build)
@@ -169,11 +193,6 @@ case "$MODE" in
   logs)
     launch_app
     /usr/bin/log stream --info --style compact --predicate "process == \"$TARGET_NAME\""
-    ;;
-  verify)
-    launch_app
-    sleep 1
-    pgrep -x "$TARGET_NAME" >/dev/null && echo "==> running"
     ;;
   *)
     echo "usage: $0 [run|build|logs|verify]" >&2

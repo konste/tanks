@@ -31,17 +31,21 @@ which Command Line Tools do not ship; `swift test` runs only with Xcode installe
 OpenUsage's original README, provider docs and architecture notes are under [docs/](docs/); they
 describe the inherited code and remain accurate for the provider layer.
 
-- **[Antigravity](docs/providers/antigravity.md)** — shared Gemini and Claude pool quotas, 5-hour and weekly windows
-- **[Claude](docs/providers/claude.md)** — session, weekly, model-specific limits, extra usage, local daily spend
-- **[Codex](docs/providers/codex.md)** — session, weekly, credits, local daily spend
-- **[Copilot](docs/providers/copilot.md)** — AI credits, extra usage, organization billing, chat and completions
-- **[Cursor](docs/providers/cursor.md)** — credits, total usage, Grok Bot, Cursor Models, Other Models, requests, on-demand, per-day spend
-- **[Devin](docs/providers/devin.md)** — weekly and daily quota, extra usage balance
-- **[Grok](docs/providers/grok.md)** — weekly shared pool, pay-as-you-go, local daily spend
-- **[Ollama](docs/providers/ollama.md)** — Ollama Cloud monthly credits (or session and weekly limits on legacy plans), purchased credits
-- **[OpenCode](docs/providers/opencode.md)** — Go session/weekly/monthly caps, Zen spend, local daily spend
-- **[OpenRouter](docs/providers/openrouter.md)** — credit balance, daily/weekly/monthly spend (API key)
-- **[Z.ai](docs/providers/zai.md)** — session, weekly, web-search quotas (GLM Coding Plan, API key)
+- **[Claude](docs/providers.md#claude)**: session, weekly, model limits, extra usage (Enterprise spend), rate-limit resets
+- **[ChatGPT](docs/providers.md#chatgpt)**: session, weekly, Spark, extra usage, credit limit, rate-limit resets, daily tokens
+- **[Cursor](docs/providers.md#cursor)**: total usage, model usage, extra usage, requests, credits, daily spend and tokens
+- **[Amp](docs/providers.md#amp)**: agent usage, orb hours, Amp Free, credits
+- **[Antigravity](docs/providers.md#antigravity)**: Gemini and Claude quotas
+- **[Copilot](docs/providers.md#copilot)**: credits, extra usage, chat, completions, organization billing, GitHub Enterprise on GHE.com
+- **[Devin](docs/providers.md#devin)**: daily and weekly quota, extra usage
+- **[Grok](docs/providers.md#grok)**: weekly limit, extra usage
+- **[Muse Code](docs/providers.md#muse-code)**: session, weekly
+- **[Ollama](docs/providers.md#ollama)**: session, weekly, monthly, extra usage, daily usage and tokens
+- **[OpenCode](docs/providers.md#opencode)**: session, weekly, monthly
+- **[OpenRouter](docs/providers.md#openrouter)**: balance, spend, key limit, budget
+- **[Z.ai](docs/providers.md#zai)**: session, weekly, web searches, rate-limit resets
+- **[CLIProxyAPI hubs](docs/cliproxyapi.md)**: every Claude, ChatGPT, Antigravity, Devin, and Grok login on
+  a [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI) server
 
 ## Upstream watch
 

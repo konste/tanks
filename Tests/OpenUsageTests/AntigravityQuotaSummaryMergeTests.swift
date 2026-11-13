@@ -1,11 +1,9 @@
 import XCTest
 @testable import OpenUsage
 
-/// Covers merging `RetrieveUserQuotaSummary` bodies from both Cloud Code hosts and the completeness
-/// check that lets a refresh skip the second host.
 final class AntigravityQuotaSummaryMergeTests: XCTestCase {
     private func used(_ line: MetricLine?) -> Double? {
-        guard case .progress(_, let used, _, _, _, _, _)? = line else { return nil }
+        guard case .progress(_, let used, _, _, _, _)? = line else { return nil }
         return used
     }
 
@@ -26,7 +24,7 @@ final class AntigravityQuotaSummaryMergeTests: XCTestCase {
         }
         let lines = AntigravityUsageMapper.parseQuotaSummaries([Data(argon(0.6).utf8), Data(argon(0.1).utf8)])
         XCTAssertEqual(lines?.map(\.label), ["Argon Weekly"], "two hosts' Argon groups must not read as an ambiguous bucket")
-        XCTAssertEqual(lines?.map { used($0) }, [40])
+        XCTAssertEqual(used(lines?.first) ?? -1, 40, accuracy: 0.0001)
     }
 
     func testIsCompleteSummaryNeedsAllFourUsableBuckets() {

@@ -5,7 +5,7 @@ description: Cut a release of OpenUsage (Swift menu-bar app): pick a version, ge
 
 # Release Swift
 
-Pushing a `v*` tag on `main` runs `.github/workflows/release.yml`, which builds, signs, notarizes, attaches `OpenUsage-<version>.dmg` to the GitHub Release, and updates the Sparkle `appcast.xml` on `gh-pages`. CI creates the release with an EMPTY body, so this skill generates the changelog, records it in `CHANGELOG.md`, and publishes the notes onto the release.
+Pushing a `v*` tag on `main` runs `.github/workflows/release.yml`, which builds, signs, notarizes, attaches `OpenUsage-<version>.dmg` to the GitHub Release, and updates the Sparkle `appcast.xml` on `gh-pages`. This skill generates the changelog and creates the GitHub Release as a draft with those notes before it pushes the tag. CI reads the notes from that release for Sparkle's update window, then publishes the same release with the DMG.
 
 ## Channels
 
@@ -47,34 +47,31 @@ Output the changelog in a code block (template below) for review.
 
 Wait for explicit approval of the changelog before changing any files. Accept edits if offered.
 
-### 4. Record it in CHANGELOG.md
+### 4. Create the draft release with the notes
 
-Prepend the approved section right after the `# Changelog` header. Commit on `main`:
+Save the approved changelog to `/tmp/notes-v{version}.md` and create the release as a draft before tagging. Add `--prerelease` for a beta:
 
 ```sh
-git switch main && git pull
-git add CHANGELOG.md && git commit -m "docs: changelog for v{version}"
+gh release create v{version} --draft --target main --title "OpenUsage {version}" --notes-file /tmp/notes-v{version}.md
 ```
+
+`release.yml` reads this release's body as the notes in Sparkle's update window, before it builds anything, and fails the release when the release is missing or its body is empty. When it attaches the DMG, it publishes this draft instead of creating a new release. If you abandon the version, delete the draft before you push the tag. Once the tag is pushed, cancel the Release run and confirm it stopped (`gh run view <run-id>`) before you edit or delete the draft, or CI can publish a release with blank notes.
 
 ### 5. Tag and push
 
 ```sh
+git switch main && git pull
 git tag -a v{version} -m "v{version}"
-git push origin main
 git push origin v{version}
 ```
 
-### 6. Publish the notes
-
-CI creates the release with an empty body, so attach the approved notes after it finishes:
+### 6. Watch the run
 
 ```sh
 gh run watch
-gh release view v{version} >/dev/null 2>&1   # confirm CI created the release
-gh release edit v{version} --notes-file /tmp/notes-v{version}.md
 ```
 
-Never leave a release blank.
+CI publishes the draft with the DMG attached. If the run fails, the draft stays a draft: fix the cause and rerun the Release workflow for the tag.
 
 ### 7. Verify (never leave a draft)
 
@@ -85,7 +82,7 @@ git fetch origin gh-pages && git show origin/gh-pages:appcast.xml | grep -F "Ope
 curl -s "https://robinebers.github.io/openusage/appcast.xml" | grep -F "OpenUsage-{version}.dmg"
 ```
 
-The second check matters: publishing is two hops — Release (or pricing-supplement) pushes `appcast.xml` to the **`gh-pages` branch**, then **`.github/workflows/deploy-pages.yml` on `main`** deploys that branch to the live site (Pages source is "GitHub Actions", not legacy branch deploy). Auto deploy runs on `workflow_run` after Release completes; GitHub sometimes returns **"Deployment failed, try again later"** even though `gh-pages` is already correct. If the branch has the version but the live URL does not after ~10 minutes, check `gh run list --workflow=deploy-pages.yml` and re-run **`gh workflow run deploy-pages.yml --ref main`** (must use `main` — the workflow file is not on `gh-pages`). Sparkle clients only see the live URL.
+The second check matters: publishing is two hops — Release pushes `appcast.xml` to the **`gh-pages` branch**, then **`.github/workflows/deploy-pages.yml` on `main`** deploys that branch to the live site (Pages source is "GitHub Actions", not legacy branch deploy). Auto deploy runs on `workflow_run` after Release completes; GitHub sometimes returns **"Deployment failed, try again later"** even though `gh-pages` is already correct. If the branch has the version but the live URL does not after ~10 minutes, check `gh run list --workflow=deploy-pages.yml` and re-run **`gh workflow run deploy-pages.yml --ref main`** (must use `main` — the workflow file is not on `gh-pages`). Sparkle clients only see the live URL.
 
 Require `isDraft=false`, `isPrerelease=true` for beta or `false` for stable, an `OpenUsage-<version>.dmg` asset, `bodyLen>0`, and the version present in the appcast. If a draft was left behind, migrate its notes/assets onto the published release, then delete it — but only once a separate PUBLISHED release for the tag already exists:
 
@@ -99,6 +96,13 @@ else
   echo "No published release for $tag yet - publish it first; do NOT delete the draft."
 fi
 ```
+
+## Test build (no release)
+
+`.github/workflows/test-build.yml` builds the same signed, notarized DMG from any branch or commit without a tag, a release, or a feed update, so nobody is offered it. Run `gh workflow run test-build.yml --ref main -f ref=<branch-or-sha>`. It versions the build `<base_version>-test.<shortsha>` (default base `0.8.0-beta.1`) and uploads two artifacts: the DMG and a test `appcast.xml` that lists only that DMG at `http://localhost:8000/`.
+
+- **Install test:** open the DMG and drag OpenUsage over the installed copy.
+- **In-app update test:** put both artifacts in one folder, run `python3 -m http.server 8000` there, run `defaults write com.robinebers.openusage SUFeedURL http://localhost:8000/appcast.xml`, restart OpenUsage, and click **Check for Updates…**. Sparkle reads that user default before the built-in feed. Afterwards run `defaults delete com.robinebers.openusage SUFeedURL`, or the app keeps checking the test feed.
 
 ## Changelog template
 

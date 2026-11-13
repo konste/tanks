@@ -4,9 +4,9 @@ import Security
 /// Keychain access through `/usr/bin/security`, for logins whose own tools save them that way.
 ///
 /// Saving new data resets which apps may read an item without asking: only the app that saved it
-/// keeps access. Claude Code, gh, Cursor's agent, and Antigravity save through `security`, so
-/// OpenUsage reads and saves those logins through it too. The user's Always Allow then survives
-/// every renewal, and OpenUsage's saves never lock those tools out of their own logins.
+/// keeps access. Tanks' own keychain items (parked Claude accounts, the Cursor Admin key) are never
+/// saved by a third-party CLI, so `handles(service:)` always defers to the in-process Security
+/// accessor; this type stays only as the `SecurityKeychainAccessor` constructor's second accessor.
 struct SecurityToolItemAccessor: SecurityItemAccessing {
     var processRunner: any ProcessRunning = SystemProcessRunner()
 
@@ -14,16 +14,7 @@ struct SecurityToolItemAccessor: SecurityItemAccessing {
     /// so this only guards against a hung process.
     static let popupWait: TimeInterval = 10 * 60
 
-    static func handles(service: String) -> Bool {
-        service.hasPrefix(ClaudeAuthStore.keychainServicePrefix)
-            || service.hasSuffix(KeychainICloudDeviceIDStore.serviceSuffix)
-            || [
-                CopilotAuthStore.ghKeychainService,
-                CursorAuthStore.keychainAccessTokenService,
-                CursorAuthStore.keychainRefreshTokenService,
-                AntigravityAuthStore.keychainService,
-            ].contains(service)
-    }
+    static func handles(service: String) -> Bool { false }
 
     func readGenericPasswordData(service: String, account: String?) -> (status: OSStatus, data: Data?) {
         let result = run(["find-generic-password"] + accountArguments(account) + ["-s", service, "-w"], service: service)
