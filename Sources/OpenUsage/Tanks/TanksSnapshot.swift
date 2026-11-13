@@ -92,11 +92,11 @@ enum TanksSnapshot {
         ], fetchedAt: now)
         let codexP0 = AccountReading(account: acct(.codex, .primary), plan: "Business", tanks: [
             Tank(key: "week", label: "week", used: 36, limit: 100, format: .percent, resetsAt: in3d, periodSeconds: 7 * 86400),
-            Tank(key: "month", label: "month", used: 11880, limit: 12000, format: .credits, resetsAt: in12d, periodSeconds: 30 * 86400, note: "spend control"),
+            Tank(key: "month", label: "spend", used: 11880, limit: 12000, format: .credits, resetsAt: in12d, periodSeconds: 30 * 86400, note: "spend control"),
         ], fetchedAt: earlier)
         let codexP = AccountReading(account: acct(.codex, .primary), plan: "Business", tanks: [
             Tank(key: "week", label: "week", used: 37, limit: 100, format: .percent, resetsAt: in3d, periodSeconds: 7 * 86400),
-            Tank(key: "month", label: "month", used: 11893, limit: 12000, format: .credits, resetsAt: in12d, periodSeconds: 30 * 86400, note: "spend control"),
+            Tank(key: "month", label: "spend", used: 11893, limit: 12000, format: .credits, resetsAt: in12d, periodSeconds: 30 * 86400, note: "spend control"),
         ], fetchedAt: now)
         let codexS = AccountReading(account: acct(.codex, .secondary), plan: nil, tanks: [], fetchedAt: now,
                                     status: .signedOut(reason: "run: CODEX_HOME=~/.codex-tanks/secondary codex login"))

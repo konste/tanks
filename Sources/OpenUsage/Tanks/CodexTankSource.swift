@@ -76,7 +76,7 @@ struct CodexTankSource: TankSource {
             let resets = ProviderParse.number(individual["reset_at"]).map { Date(timeIntervalSince1970: $0) }
             let unit = (individual["unit"] as? String) ?? "credit"
             tanks.append(Tank(
-                key: "month", label: "month", used: used, limit: limit,
+                key: "month", label: "spend", used: used, limit: limit,
                 format: unit == "credit" ? .credits : .dollars,
                 resetsAt: resets, periodSeconds: 30 * 86400,
                 note: "spend control"

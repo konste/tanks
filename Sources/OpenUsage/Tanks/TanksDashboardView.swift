@@ -343,13 +343,24 @@ private struct TankRow: View {
             .lineLimit(1)
         }
         .padding(.vertical, 1.5 * S)
+        .help(creditsHelp)
+    }
+
+    /// A `.credits` tank (Codex's monthly spend-control pool) reads as a percent bar like the
+    /// token-quota rows above it, so the one thing that actually tells them apart — it's a credit
+    /// balance, not a share of a weekly reset — goes in the hover tooltip rather than competing
+    /// with the reset date for room on the narrow note line below the bar.
+    private var creditsHelp: String {
+        let tank = projection.tank
+        guard tank.format == .credits else { return "" }
+        let label = tank.note.map { "\($0) — " } ?? ""
+        return "\(label)\(Fmt.amount(tank.used, tank)) of \(Fmt.amount(tank.limit, tank)) credits used this cycle"
     }
 
     private var value: String {
         switch projection.tank.format {
-        case .percent: Fmt.percent(projection.tank.fill)
+        case .percent, .credits: Fmt.percent(projection.tank.fill)
         case .dollars: Fmt.dollars(projection.tank.used)
-        case .credits: Fmt.percent(projection.tank.fill)
         }
     }
 
