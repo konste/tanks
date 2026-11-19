@@ -15,6 +15,12 @@ project rules to CLAUDE.md.
 > **Repository note:** This is the native Swift edition of OpenUsage. Active development happens on the
 > `main` branch. (NOT the legacy Tauri version which now sits in the `tauri-legacy` branch)
 
+> **Tanks fork — upstream-merge guardrail:** after every upstream merge into the `tanks` branch,
+> `SecurityToolItemAccessor.handles(service:)` must still return `true` for every keychain item Tanks
+> touches (guarded by `Tests/OpenUsageTests/TanksKeychainRoutingTests.swift`; XCTest needs Xcode, so on
+> a CLT-only Mac read the function by hand). The v0.8.0 merge stubbed it to `false` and every account
+> switch and token refresh then raised login-keychain password prompts (2026-11-13 to 11-18).
+
 ## Releases
 
 `main` is the active development line; it ships via `.github/workflows/release.yml` (Sparkle appcast
