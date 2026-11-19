@@ -4,9 +4,13 @@ import Security
 /// Keychain access through `/usr/bin/security`, for logins whose own tools save them that way.
 ///
 /// Saving new data resets which apps may read an item without asking: only the app that saved it
-/// keeps access. Tanks' own keychain items (parked Claude accounts, the Cursor Admin key) are never
-/// saved by a third-party CLI, so `handles(service:)` always defers to the in-process Security
-/// accessor; this type stays only as the `SecurityKeychainAccessor` constructor's second accessor.
+/// keeps access. Every writer of the Claude items — the `claude` CLI on token refresh,
+/// `claude_account_switch` on every switch, `allowance_probe.py` — saves through `security`, so
+/// Tanks reads and saves through it too: `security` then stays on each item's access list across
+/// switches and refreshes, and Tanks' own rebuilds (a new ad-hoc signature each time) never matter.
+/// Regression 2026-11-13 to 11-18: the v0.8.0 merge stubbed this to `false`, so Tanks read the live
+/// item in-process (prompting "Tanks wants to use…") and its token write-backs left an item only
+/// Tanks could read (prompting "security wants to access…" for the switch and the probe).
 struct SecurityToolItemAccessor: SecurityItemAccessing {
     var processRunner: any ProcessRunning = SystemProcessRunner()
 
@@ -14,7 +18,9 @@ struct SecurityToolItemAccessor: SecurityItemAccessing {
     /// so this only guards against a hung process.
     static let popupWait: TimeInterval = 10 * 60
 
-    static func handles(service: String) -> Bool { false }
+    /// Every keychain item Tanks touches: the Claude items above and Tanks' own Cursor Admin key,
+    /// which through `security` also stops prompting after each rebuild.
+    static func handles(service: String) -> Bool { true }
 
     func readGenericPasswordData(service: String, account: String?) -> (status: OSStatus, data: Data?) {
         let result = run(["find-generic-password"] + accountArguments(account) + ["-s", service, "-w"], service: service)
