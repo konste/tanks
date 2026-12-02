@@ -80,7 +80,10 @@ enum TanksMenuBarRenderer {
                         .monospacedDigit()
                         .foregroundStyle(color)
                 }
-                if content.attention {
+                // Below 80% the glyph is an untinted template, so the badge is the only attention
+                // signal there. From 80% the yellow/red tint already says it; the "!" was dropped
+                // there on his note 2026-12-01: "exclamation mark is also not needed. Color is sufficient."
+                if content.attention, TanksMenuBarRenderer.tint(for: content.fill) == nil {
                     // A solid badge with the mark cut out of it: in a template image the cut-out
                     // shows the bar's background, so the badge reads inverted on any wallpaper.
                     ZStack {
