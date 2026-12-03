@@ -5,11 +5,11 @@ import SwiftUI
 /// directions").
 let S: CGFloat = 4.0 / 3.0
 
-/// The fixed 1040×600 panel (780×450 × S; the extra 20 design points are room for advice lines that wrap): header, advice strip, three vendor columns, legend footer. Nothing
+/// The fixed panel (780×388 × S): header, three vendor columns, legend footer. Nothing
 /// scrolls; the column content is sized to fit the tallest vendor (Claude: two accounts × up to
 /// four windows plus the paid line).
 struct TanksDashboardView: View {
-    static let size = CGSize(width: 780 * S, height: 450 * S)
+    static let size = CGSize(width: 780 * S, height: 388 * S)
 
     @Environment(TanksContainer.self) private var container
     @Environment(\.colorScheme) private var scheme
@@ -18,8 +18,6 @@ struct TanksDashboardView: View {
         let p = TanksPalette.forScheme(scheme)
         VStack(spacing: 0 * S) {
             header(p)
-            Divider().overlay(p.line)
-            AdviceStrip(palette: p)
             Divider().overlay(p.line)
             HStack(spacing: 0 * S) {
                 ForEach(Vendor.allCases, id: \.self) { vendor in
@@ -89,64 +87,10 @@ struct TanksDashboardView: View {
     }
 }
 
-// MARK: - Advice strip
+// MARK: - Buttons
 
-private struct AdviceStrip: View {
-    @Environment(TanksContainer.self) private var container
-    var palette: TanksPalette
-
-    var body: some View {
-        let advice = Array(container.store.visibleAdvice.prefix(2))
-        let alert = advice.contains { $0.severity == .alert }
-        VStack(alignment: .leading, spacing: 3 * S) {
-            if advice.isEmpty {
-                HStack(spacing: 8 * S) {
-                    Circle().fill(palette.green).frame(width: 8 * S, height: 8 * S)
-                    Text(container.store.lastTick == nil ? "First readings on their way…" : "All windows on course; no switch needed.")
-                }
-                .font(.system(size: 12.5 * S))
-            }
-            ForEach(advice) { item in
-                AdviceRow(advice: item, palette: palette)
-            }
-        }
-        .frame(maxWidth: .infinity, minHeight: 50 * S, alignment: .leading)
-        .padding(.horizontal, 14 * S)
-        .padding(.vertical, 6 * S)
-        .background(alert ? palette.alertBg : palette.bg2)
-    }
-}
-
-private struct AdviceRow: View {
-    @Environment(TanksContainer.self) private var container
-    var advice: Advice
-    var palette: TanksPalette
-
-    var body: some View {
-        HStack(alignment: .top, spacing: 8 * S) {
-            Circle().fill(palette.severity(advice.severity)).frame(width: 8 * S, height: 8 * S)
-                .padding(.top, 5 * S)
-            // One paragraph, detail trailing in the dim style, wrapping to a second line when the
-            // advice is long (it nearly always is, his observation 2026-09-26); the tooltip
-            // carries the full text for the rare third line.
-            (Text(advice.text) + Text(advice.detail.map { "  \($0)" } ?? "").foregroundColor(palette.dim).font(.system(size: 11 * S)))
-                .lineLimit(2)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .help(advice.detail.map { "\(advice.text)  \($0)" } ?? advice.text)
-            if case .switchTo(let target) = advice.action {
-                Button("Switch to \(container.config.account(target).label)") {
-                    container.performSwitch(to: target)
-                }
-                .buttonStyle(TanksButtonStyle(fill: advice.severity == .alert ? Color(hex: 0xD8453A) : Color(hex: 0x3F6FD8)))
-            }
-            Button("Dismiss") { container.store.dismiss(advice) }
-                .buttonStyle(TanksButtonStyle(fill: .clear, stroke: palette.link, text: palette.link))
-        }
-        .font(.system(size: 12.5 * S))
-    }
-}
-
+// The advice strip above the columns was removed on his note 2026-12-03 (its two text alerts were
+// not useful); the switch buttons in each column remain.
 struct TanksButtonStyle: ButtonStyle {
     var fill: Color
     var stroke: Color? = nil

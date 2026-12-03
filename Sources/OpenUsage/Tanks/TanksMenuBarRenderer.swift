@@ -3,8 +3,8 @@ import SwiftUI
 
 /// The compact menu-bar item (design variant B): a tank glyph filled to the current usage of the
 /// window that runs dry first (`TankStore.bindingProjection`)
-/// plus that window's percentage. State C (an alert advice is pending) adds a solid badge with a
-/// knocked-out mark and sets the text bold.
+/// plus that window's percentage. State C (an alert advice is pending) sets the text bold; the
+/// badge it once added was removed on his note 2026-12-03.
 ///
 /// The image is always a template, so macOS tints it with the menu bar's own foreground (white on
 /// a dark or wallpaper-tinted bar, black on a light one). An earlier version painted the attention
@@ -80,18 +80,8 @@ enum TanksMenuBarRenderer {
                         .monospacedDigit()
                         .foregroundStyle(color)
                 }
-                // Below 80% the glyph is an untinted template, so the badge is the only attention
-                // signal there. From 80% the yellow/red tint already says it; the "!" was dropped
-                // there on his note 2026-12-01: "exclamation mark is also not needed. Color is sufficient."
-                if content.attention, TanksMenuBarRenderer.tint(for: content.fill) == nil {
-                    // A solid badge with the mark cut out of it: in a template image the cut-out
-                    // shows the bar's background, so the badge reads inverted on any wallpaper.
-                    ZStack {
-                        RoundedRectangle(cornerRadius: 3).fill(color).frame(width: 10, height: 13)
-                        Text("!").font(.system(size: 11, weight: .heavy)).foregroundStyle(color).blendMode(.destinationOut)
-                    }
-                    .compositingGroup()
-                }
+                // No "!" badge: dropped at every level on his note 2026-12-03; the tint and bold
+                // percentage carry the state.
             }
             .padding(2)
         }
