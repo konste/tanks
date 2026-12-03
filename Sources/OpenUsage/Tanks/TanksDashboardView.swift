@@ -34,6 +34,9 @@ struct TanksDashboardView: View {
         .background(p.bg)
         .frame(width: Self.size.width, height: Self.size.height)
         .monospacedDigit()
+        .overlayPreferenceValue(HoverTipKey.self) { tip in
+            HoverTipLayer(tip: tip, palette: p)
+        }
     }
 
     private func header(_ p: TanksPalette) -> some View {
@@ -236,15 +239,13 @@ private struct AccountBlock: View {
                             Text("expires \(Fmt.dateTime(expiry))")
                             Text(Fmt.dateTime(expiry))
                         }
-                        .fontWeight(.semibold)
                         .foregroundStyle(soon ? palette.amber : palette.fg)
                     }
                 }
                 .font(.system(size: 11 * S))
                 .padding(.vertical, 2 * S)
                 .lineLimit(1)
-                .contentShape(Rectangle())
-                .help(Self.resetsHelp(credits))
+                .hoverTip(Self.resetsHelp(credits))
             }
             // Paid meters print per account (his ask 2026-09-26: "show the amount spent for each
             // account separately"): Claude extra usage, Codex flex credits, Cursor on-demand.
@@ -441,6 +442,69 @@ private struct Hatch: View {
                 path.addLine(to: CGPoint(x: x + size.height, y: 0))
                 context.stroke(path, with: .color(color), lineWidth: 2.5 * S)
                 x += 6 * S
+            }
+        }
+    }
+}
+
+// MARK: - Hover tips
+
+/// The panel sits at the pop-up-menu window level, above the level AppKit draws `.help` tooltips
+/// at, so a system tooltip opens hidden behind it (his report 2026-12-03: "I don't see
+/// tooltips"). A view marked `.hoverTip` publishes its text and bounds while the pointer is over
+/// it (or after a click, in case hover tracking misses), and the dashboard root draws the card
+/// inside the panel.
+struct HoverTip: Equatable {
+    var text: String
+    var anchor: Anchor<CGRect>
+}
+
+struct HoverTipKey: PreferenceKey {
+    static let defaultValue: HoverTip? = nil
+    static func reduce(value: inout HoverTip?, nextValue: () -> HoverTip?) {
+        value = value ?? nextValue()
+    }
+}
+
+private struct HoverTipModifier: ViewModifier {
+    var text: String
+    /// `TANKS_SNAPSHOT_TIP=1` opens every tip at start, so a snapshot shows the first one.
+    @State private var shown = ProcessInfo.processInfo.environment["TANKS_SNAPSHOT_TIP"] != nil
+
+    func body(content: Content) -> some View {
+        content
+            .contentShape(Rectangle())
+            .onHover { shown = $0 }
+            .onTapGesture { shown.toggle() }
+            .anchorPreference(key: HoverTipKey.self, value: .bounds) { shown ? HoverTip(text: text, anchor: $0) : nil }
+    }
+}
+
+extension View {
+    func hoverTip(_ text: String) -> some View { modifier(HoverTipModifier(text: text)) }
+}
+
+private struct HoverTipLayer: View {
+    var tip: HoverTip?
+    var palette: TanksPalette
+
+    var body: some View {
+        GeometryReader { proxy in
+            if let tip {
+                let rect = proxy[tip.anchor]
+                let lines = CGFloat(tip.text.split(separator: "\n").count)
+                let height = lines * 15 * S + 12 * S
+                let below = rect.maxY + 4 * S + height <= proxy.size.height
+                Text(tip.text)
+                    .font(.system(size: 11 * S))
+                    .foregroundStyle(palette.fg)
+                    .fixedSize()
+                    .padding(.horizontal, 8 * S).padding(.vertical, 6 * S)
+                    .background(RoundedRectangle(cornerRadius: 6 * S).fill(palette.bg2))
+                    .overlay(RoundedRectangle(cornerRadius: 6 * S).stroke(palette.line))
+                    .shadow(radius: 4 * S)
+                    .offset(x: rect.minX, y: below ? rect.maxY + 4 * S : rect.minY - 4 * S - height)
+                    .allowsHitTesting(false)
             }
         }
     }
