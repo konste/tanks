@@ -227,7 +227,7 @@ private struct AccountBlock: View {
             if let credits = state.reading?.resetCredits {
                 let soon = credits.nearestExpiry.map { $0.timeIntervalSinceNow < 3 * 86400 } ?? false
                 HStack(spacing: 6 * S) {
-                    Text("\(credits.count) \(credits.count == 1 ? "reset" : "resets") in the pocket").foregroundStyle(palette.dim)
+                    Text("\(credits.count) \(credits.count == 1 ? "reset" : "resets")").foregroundStyle(palette.dim)
                         .fixedSize()
                     Spacer(minLength: 0)
                     if let expiry = credits.nearestExpiry {
@@ -243,6 +243,8 @@ private struct AccountBlock: View {
                 .font(.system(size: 11 * S))
                 .padding(.vertical, 2 * S)
                 .lineLimit(1)
+                .contentShape(Rectangle())
+                .help(Self.resetsHelp(credits))
             }
             // Paid meters print per account (his ask 2026-09-26: "show the amount spent for each
             // account separately"): Claude extra usage, Codex flex credits, Cursor on-demand.
@@ -262,6 +264,14 @@ private struct AccountBlock: View {
                     .padding(.leading, 48 * S)
             }
         }
+    }
+
+    /// Every reset on the account, soonest expiry first: `Full reset · expires Dec 10 14:00`.
+    static func resetsHelp(_ credits: ResetCredits) -> String {
+        guard credits.count > 0 else { return "No free resets" }
+        return credits.sortedItems.map { item in
+            item.expiry.map { "\(item.title) · expires \(Fmt.dateTime($0))" } ?? item.title
+        }.joined(separator: "\n")
     }
 
     /// Design points for the label column: Cursor's pool names ("cursor models") need more than

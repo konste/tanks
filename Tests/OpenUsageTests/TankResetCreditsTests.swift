@@ -26,7 +26,7 @@ final class TankResetCreditsTests: XCTestCase {
 
     func testEmptyListIsZeroWithNoExpiry() {
         let parsed = ResetCredits.parse(["credits": [[String: Any]]()], now: now)
-        XCTAssertEqual(parsed, ResetCredits(count: 0, nearestExpiry: nil))
+        XCTAssertEqual(parsed, ResetCredits(items: []))
     }
 
     func testMissingCreditsKeyIsNil() {

@@ -126,10 +126,9 @@ struct ClaudeTankSource: TankSource {
             return nil
         }
         let grants = status.availableGrants(now: at)
-        let value = ResetCredits(
-            count: grants.reduce(0) { $0 + $1.resetsLeft },
-            nearestExpiry: grants.compactMap(\.endsAt).min()
-        )
+        let value = ResetCredits(items: grants.flatMap { grant in
+            Array(repeating: ResetCredits.Item(title: grant.kind.title.capitalizedFirstOnly, expiry: grant.endsAt), count: grant.resetsLeft)
+        })
         await ClaudeGrantCache.shared.set(key, value: value, askedAt: at)
         return value
     }
@@ -382,4 +381,9 @@ actor ClaudeGrantCache {
     func set(_ key: String, value: ResetCredits?, askedAt: Date) {
         entries[key] = (askedAt, value)
     }
+}
+
+private extension String {
+    /// `Full Reset` → `Full reset`, matching how Codex titles its credits.
+    var capitalizedFirstOnly: String { prefix(1).uppercased() + dropFirst().lowercased() }
 }
