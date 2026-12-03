@@ -222,32 +222,38 @@ private struct AccountBlock: View {
                 TankRow(projection: projection, stale: !(state.reading?.isLive ?? false), palette: palette,
                         labelWidth: Self.labelWidth(state.account.id.vendor))
             }
+            // Resets first, in the larger split style; paid meters under them, small and on one
+            // line (his ask 2026-12-03: swap the two lines' styles and places).
+            if let credits = state.reading?.resetCredits {
+                let soon = credits.nearestExpiry.map { $0.timeIntervalSinceNow < 3 * 86400 } ?? false
+                HStack(spacing: 6 * S) {
+                    Text("\(credits.count) \(credits.count == 1 ? "reset" : "resets") in the pocket").foregroundStyle(palette.dim)
+                        .fixedSize()
+                    Spacer(minLength: 0)
+                    if let expiry = credits.nearestExpiry {
+                        ViewThatFits(in: .horizontal) {
+                            Text("nearest expires \(Fmt.dateTime(expiry))")
+                            Text("expires \(Fmt.dateTime(expiry))")
+                            Text(Fmt.dateTime(expiry))
+                        }
+                        .fontWeight(.semibold)
+                        .foregroundStyle(soon ? palette.amber : palette.fg)
+                    }
+                }
+                .font(.system(size: 11 * S))
+                .padding(.vertical, 2 * S)
+                .lineLimit(1)
+            }
             // Paid meters print per account (his ask 2026-09-26: "show the amount spent for each
             // account separately"): Claude extra usage, Codex flex credits, Cursor on-demand.
             ForEach(state.projections.filter(\.tank.isPaid), id: \.tank.key) { projection in
                 let tank = projection.tank
-                HStack {
-                    Text(tank.label).foregroundStyle(palette.dim)
-                    Spacer()
-                    Text(PaidLine.amount(tank))
-                        .fontWeight(.semibold)
-                        .foregroundStyle(PaidLine.isHot(tank) ? palette.red : palette.fg)
-                }
-                .font(.system(size: 10.5 * S))
-                .padding(.leading, (Self.labelWidth(state.account.id.vendor) + 8) * S)
-                .padding(.vertical, 1.5 * S)
-                .lineLimit(1)
-            }
-            if let credits = state.reading?.resetCredits {
-                // One line from the label column: two halves split left/right were truncated in
-                // the Codex column.
-                let soon = credits.nearestExpiry.map { $0.timeIntervalSinceNow < 3 * 86400 } ?? false
-                (Text("\(credits.count) \(credits.count == 1 ? "reset" : "resets") in the pocket").foregroundColor(palette.dim)
-                    + Text(credits.nearestExpiry.map { " · nearest expires \(Fmt.dateTime($0))" } ?? "")
-                    .fontWeight(.semibold).foregroundColor(soon ? palette.amber : palette.fg))
-                    .font(.system(size: 10.5 * S))
+                (Text("\(tank.label) ").foregroundColor(palette.dim)
+                    + Text(PaidLine.amount(tank)).fontWeight(.semibold)
+                    .foregroundColor(PaidLine.isHot(tank) ? palette.red : palette.dim))
+                    .font(.system(size: 9.5 * S))
                     .lineLimit(1).minimumScaleFactor(0.85)
-                    .padding(.vertical, 1.5 * S)
+                    .padding(.vertical, 1 * S)
             }
             if let reading = state.reading, !reading.byModel.isEmpty {
                 Text(reading.byModel.prefix(4).map { "\($0.model) \(Fmt.dollars($0.dollars))" }.joined(separator: " · "))
