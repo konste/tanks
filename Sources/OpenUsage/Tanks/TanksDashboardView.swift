@@ -53,7 +53,7 @@ struct TanksDashboardView: View {
             }
             .buttonStyle(.plain)
             .foregroundStyle(p.dim)
-            .help("Close (Esc)")
+            .hoverTip("Close (Esc)", tapToggles: false)
         }
         .padding(.horizontal, 14 * S)
         .padding(.top, 9 * S)
@@ -78,7 +78,7 @@ struct TanksDashboardView: View {
             }
             .buttonStyle(.plain)
             .foregroundStyle(p.dim)
-            .help(container.launchAtLogin.errorMessage ?? "macOS login item for this app; also in System Settings → General → Login Items")
+            .hoverTip(container.launchAtLogin.errorMessage ?? "macOS login item for this app; also in System Settings → General → Login Items", tapToggles: false)
             .onAppear { container.launchAtLogin.refreshStatus() }
             Spacer()
             Text("solid = used · hatch colour = risk by reset (red crosses 100%, amber close) · blue = idle or not signed in")
@@ -156,7 +156,7 @@ private struct VendorColumn: View {
             .overlay(alignment: .top) {
                 Rectangle().fill(palette.line).frame(height: 1 * S)
             }
-            .help("all members' on-demand spend this cycle against the team cap\(team.windowStart.flatMap { s in team.resetsAt.map { e in ", \(Fmt.fullDate(s)) – \(Fmt.fullDate(e))" } } ?? "")")
+            .hoverTip("all members' on-demand spend this cycle against the team cap\(team.windowStart.flatMap { s in team.resetsAt.map { e in ", \(Fmt.fullDate(s)) – \(Fmt.fullDate(e))" } } ?? "")")
         }
     }
 }
@@ -201,7 +201,7 @@ private struct AccountBlock: View {
                             .buttonStyle(.plain)
                             .font(.system(size: 10.5 * S))
                             .foregroundStyle(palette.link)
-                            .help("Tanks can't detect which Cursor account is signed in — tell it after switching by hand.")
+                            .hoverTip("Tanks can't detect which Cursor account is signed in — tell it after switching by hand.", tapToggles: false)
                     } else {
                         Button("switch") { container.performSwitch(to: state.account.id) }
                             .buttonStyle(.plain)
@@ -239,10 +239,10 @@ private struct AccountBlock: View {
                             Text("expires \(Fmt.dateTime(expiry))")
                             Text(Fmt.dateTime(expiry))
                         }
-                        .foregroundStyle(soon ? palette.amber : palette.fg)
+                        .foregroundStyle(soon ? palette.amber : palette.dim)
                     }
                 }
-                .font(.system(size: 11 * S))
+                .font(.system(size: 11 * S, weight: .regular))
                 .padding(.vertical, 2 * S)
                 .lineLimit(1)
                 .hoverTip(Self.resetsHelp(credits))
@@ -308,14 +308,14 @@ private struct TankRow: View {
                 ViewThatFits(in: .horizontal) {
                     ForEach(rightNoteVariants, id: \.self) { Text($0) }
                 }
-                .help(windowHelp)
+                .hoverTip(windowHelp)
             }
             .font(.system(size: 10.5 * S)).foregroundStyle(palette.dim)
             .padding(.leading, (labelWidth + 8) * S)
             .lineLimit(1)
         }
         .padding(.vertical, 1.5 * S)
-        .help(creditsHelp)
+        .hoverTip(creditsHelp)
     }
 
     /// A `.credits` tank (Codex's monthly spend-control pool) reads as a percent bar like the
@@ -408,7 +408,7 @@ private struct TankBar: View {
                 }
             }
         }
-        .help(barHelp)
+        .hoverTip(barHelp)
     }
 
     private var hatchColor: Color {
@@ -468,20 +468,32 @@ struct HoverTipKey: PreferenceKey {
 
 private struct HoverTipModifier: ViewModifier {
     var text: String
-    /// `TANKS_SNAPSHOT_TIP=1` opens every tip at start, so a snapshot shows the first one.
-    @State private var shown = ProcessInfo.processInfo.environment["TANKS_SNAPSHOT_TIP"] != nil
+    /// Off on buttons, where a click must only press the button.
+    var tapToggles: Bool
+    @State private var shown = false
 
     func body(content: Content) -> some View {
         content
+            .onAppear {
+                // `TANKS_SNAPSHOT_TIP=<text>` opens the tips containing that text, for snapshots.
+                if let probe = ProcessInfo.processInfo.environment["TANKS_SNAPSHOT_TIP"], !probe.isEmpty, text.contains(probe) {
+                    shown = true
+                }
+            }
             .contentShape(Rectangle())
             .onHover { shown = $0 }
-            .onTapGesture { shown.toggle() }
-            .anchorPreference(key: HoverTipKey.self, value: .bounds) { shown ? HoverTip(text: text, anchor: $0) : nil }
+            .simultaneousGesture(TapGesture().onEnded { if tapToggles { shown.toggle() } })
+            // A tip nested inside another (a bar inside its row) wins over the outer one.
+            .transformAnchorPreference(key: HoverTipKey.self, value: .bounds) { value, anchor in
+                if value == nil, shown, !text.isEmpty { value = HoverTip(text: text, anchor: anchor) }
+            }
     }
 }
 
 extension View {
-    func hoverTip(_ text: String) -> some View { modifier(HoverTipModifier(text: text)) }
+    func hoverTip(_ text: String, tapToggles: Bool = true) -> some View {
+        modifier(HoverTipModifier(text: text, tapToggles: tapToggles))
+    }
 }
 
 private struct HoverTipLayer: View {
@@ -493,17 +505,20 @@ private struct HoverTipLayer: View {
             if let tip {
                 let rect = proxy[tip.anchor]
                 let lines = CGFloat(tip.text.split(separator: "\n").count)
-                let height = lines * 15 * S + 12 * S
+                let height = lines * 14 * S + 12 * S
                 let below = rect.maxY + 4 * S + height <= proxy.size.height
+                let longest = CGFloat(tip.text.split(separator: "\n").map(\.count).max() ?? 0)
+                let width = longest * 6 * S + 18 * S
+                let x = max(4 * S, min(rect.minX, proxy.size.width - width - 4 * S))
                 Text(tip.text)
-                    .font(.system(size: 11 * S))
+                    .font(.system(size: 10.5 * S, weight: .regular))
                     .foregroundStyle(palette.fg)
                     .fixedSize()
                     .padding(.horizontal, 8 * S).padding(.vertical, 6 * S)
                     .background(RoundedRectangle(cornerRadius: 6 * S).fill(palette.bg2))
                     .overlay(RoundedRectangle(cornerRadius: 6 * S).stroke(palette.line))
                     .shadow(radius: 4 * S)
-                    .offset(x: rect.minX, y: below ? rect.maxY + 4 * S : rect.minY - 4 * S - height)
+                    .offset(x: x, y: below ? rect.maxY + 4 * S : rect.minY - 4 * S - height)
                     .allowsHitTesting(false)
             }
         }

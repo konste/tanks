@@ -7,7 +7,7 @@ import SwiftUI
 ///   to PNGs in that directory once the first readings are in (or after 25 s), then quits.
 /// - `TANKS_FIXTURE=attention` replaces the live readings with a synthetic set that trips the
 ///   switch-now and credits rules, so the alert state can be inspected.
-/// - `TANKS_SNAPSHOT_TIP=1` opens the hover tips, so the first one appears in the snapshot.
+/// - `TANKS_SNAPSHOT_TIP=<text>` opens the hover tips containing that text.
 @MainActor
 enum TanksSnapshot {
     /// True when this process was launched to render snapshots. Such an instance lives for a
