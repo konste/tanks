@@ -511,13 +511,17 @@ private struct HoverTipLayer: View {
                 let width = longest * 6 * S + 18 * S
                 let x = max(4 * S, min(rect.minX, proxy.size.width - width - 4 * S))
                 Text(tip.text)
-                    .font(.system(size: 10.5 * S, weight: .regular))
-                    .foregroundStyle(palette.fg)
+                    .font(.system(size: 11 * S, weight: .regular))
+                    .foregroundStyle(palette.dim)
                     .fixedSize()
                     .padding(.horizontal, 8 * S).padding(.vertical, 6 * S)
-                    .background(RoundedRectangle(cornerRadius: 6 * S).fill(palette.bg2))
+                    // The shadow goes on the card shape alone: applied to the whole view it also
+                    // blurred every glyph, which read as smeared bold text (his report 2026-12-03).
+                    .background(
+                        RoundedRectangle(cornerRadius: 6 * S).fill(palette.bg)
+                            .shadow(color: .black.opacity(0.18), radius: 4 * S, y: 1 * S)
+                    )
                     .overlay(RoundedRectangle(cornerRadius: 6 * S).stroke(palette.line))
-                    .shadow(radius: 4 * S)
                     .offset(x: x, y: below ? rect.maxY + 4 * S : rect.minY - 4 * S - height)
                     .allowsHitTesting(false)
             }
