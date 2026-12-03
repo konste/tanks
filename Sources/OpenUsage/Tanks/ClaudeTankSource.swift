@@ -95,6 +95,46 @@ struct ClaudeTankSource: TankSource {
     }
 
     func fetch() async throws -> AccountReading {
+        var reading = try await fetchUsage()
+        reading.resetCredits = await resetCredits()
+        return reading
+    }
+
+    /// Unredeemed free resets (Anthropic's reset grants). Anthropic rate-limits this request hard
+    /// when polled, so each account asks at most once an hour; between asks, and when an ask fails,
+    /// the last answer stands. Reads the token without refreshing it: the usage read refreshes the
+    /// parked one, and Claude Code refreshes the live one.
+    private func resetCredits() async -> ResetCredits? {
+        let key = account.id.description
+        let at = now()
+        if let cached = await ClaudeGrantCache.shared.entry(key), at.timeIntervalSince(cached.askedAt) < 3600 {
+            return cached.value
+        }
+        let previous = await ClaudeGrantCache.shared.entry(key)?.value
+        guard let credentials = try? loadCredentials(service: keychainService),
+              let token = credentials.claudeAiOauth?.accessToken, !token.isEmpty,
+              let response = try? await client.fetchResetGrants(accessToken: token),
+              let status = try? ClaudeUsageMapper.mapResetGrantStatus(response)
+        else {
+            await ClaudeGrantCache.shared.set(key, value: previous, askedAt: at)
+            return previous
+        }
+        // "Not eligible" (Anthropic answers `ineligible_reason: "surface"` to this client) says
+        // nothing about the pocket, so it prints no line; a 0 there would read as a fact.
+        guard status.eligible else {
+            await ClaudeGrantCache.shared.set(key, value: nil, askedAt: at)
+            return nil
+        }
+        let grants = status.availableGrants(now: at)
+        let value = ResetCredits(
+            count: grants.reduce(0) { $0 + $1.resetsLeft },
+            nearestExpiry: grants.compactMap(\.endsAt).min()
+        )
+        await ClaudeGrantCache.shared.set(key, value: value, askedAt: at)
+        return value
+    }
+
+    private func fetchUsage() async throws -> AccountReading {
         if isActive() {
             if let reading = allowanceProbeReading() { return reading }
             if let backoff = allowanceProbeBackoffSeconds() {
@@ -328,5 +368,18 @@ struct ClaudeTankSource: TankSource {
             updated.expiresAt = (now().timeIntervalSince1970 + expiresIn) * 1000
         }
         return updated
+    }
+}
+
+/// The last reset-grant answer per Claude account, shared across polls (the source is a value type
+/// rebuilt per poll in tests, but one instance per account in the app).
+actor ClaudeGrantCache {
+    static let shared = ClaudeGrantCache()
+    private var entries: [String: (askedAt: Date, value: ResetCredits?)] = [:]
+
+    func entry(_ key: String) -> (askedAt: Date, value: ResetCredits?)? { entries[key] }
+
+    func set(_ key: String, value: ResetCredits?, askedAt: Date) {
+        entries[key] = (askedAt, value)
     }
 }

@@ -280,6 +280,14 @@ enum Fmt {
     }
 
     /// `14:10` today, `Sat 07:00` within the week, `Oct 12` beyond.
+    /// `Dec 12 14:25`: a date with its clock time, for expiries.
+    static func dateTime(_ date: Date) -> String {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "MMM d HH:mm"
+        return f.string(from: date)
+    }
+
     static func clock(_ date: Date, now: Date = Date()) -> String {
         let cal = Calendar.current
         let f = DateFormatter()

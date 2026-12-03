@@ -103,10 +103,14 @@ struct AccountReading: Sendable, Hashable {
     var teamPaid: Tank?
     var fetchedAt: Date
     var status: Status = .ok
+    /// Free full resets the vendor has granted and not yet redeemed (Codex only; nil where the
+    /// vendor has none or the lookup failed). His ask 2026-12-03: "x resets in the pocket,
+    /// nearest expiration".
+    var resetCredits: ResetCredits?
 
     static func == (lhs: AccountReading, rhs: AccountReading) -> Bool {
         lhs.account == rhs.account && lhs.plan == rhs.plan && lhs.tanks == rhs.tanks
-            && lhs.teamPaid == rhs.teamPaid
+            && lhs.teamPaid == rhs.teamPaid && lhs.resetCredits == rhs.resetCredits
             && lhs.fetchedAt == rhs.fetchedAt && lhs.status == rhs.status
             && lhs.byModel.map(\.model) == rhs.byModel.map(\.model)
             && lhs.byModel.map(\.dollars) == rhs.byModel.map(\.dollars)
@@ -152,4 +156,23 @@ enum TankSourceError: Error, LocalizedError, Equatable {
 protocol TankSource: Sendable {
     var account: TankAccount { get }
     func fetch() async throws -> AccountReading
+}
+
+/// Unredeemed free rate-limit resets on one account: how many, and when the first one expires.
+struct ResetCredits: Sendable, Hashable {
+    var count: Int
+    var nearestExpiry: Date?
+
+    /// Parses `GET wham/rate-limit-reset-credits`: counts credits whose status is `available`
+    /// and whose expiry has not passed.
+    static func parse(_ body: [String: Any], now: Date) -> ResetCredits? {
+        guard let credits = body["credits"] as? [[String: Any]] else { return nil }
+        let expiries: [Date?] = credits.compactMap { credit in
+            guard (credit["status"] as? String) == "available" else { return nil }
+            let expiry = (credit["expires_at"] as? String).flatMap(OpenUsageISO8601.date(from:))
+            if let expiry, expiry <= now { return nil }
+            return .some(expiry)
+        }
+        return ResetCredits(count: expiries.count, nearestExpiry: expiries.compactMap { $0 }.min())
+    }
 }

@@ -43,12 +43,24 @@ struct CodexTankSource: TankSource {
         if response.statusCode == 429 { throw TankSourceError.rateLimited(retryAfterSeconds: nil) }
         guard (200..<300).contains(response.statusCode) else { throw TankSourceError.http(response.statusCode) }
         guard let body = ProviderParse.jsonObject(response.body) else { throw TankSourceError.invalidBody("not JSON") }
-        return AccountReading(
+        var reading = AccountReading(
             account: account,
             plan: (body["plan_type"] as? String).map(Self.planLabel),
             tanks: Self.tanks(from: body),
             fetchedAt: now()
         )
+        reading.resetCredits = await resetCredits(tokens)
+        return reading
+    }
+
+    /// Read-only GET of the account's unredeemed free resets. A failure leaves the line off the
+    /// panel and never fails the usage reading.
+    private func resetCredits(_ tokens: CodexTokens) async -> ResetCredits? {
+        guard let response = try? await client.fetchResetCredits(accessToken: tokens.accessToken ?? "", accountID: tokens.accountID),
+              (200..<300).contains(response.statusCode),
+              let body = ProviderParse.jsonObject(response.body)
+        else { return nil }
+        return ResetCredits.parse(body, now: now())
     }
 
     // MARK: - Mapping

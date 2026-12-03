@@ -238,6 +238,17 @@ private struct AccountBlock: View {
                 .padding(.vertical, 1.5 * S)
                 .lineLimit(1)
             }
+            if let credits = state.reading?.resetCredits {
+                // One line from the label column: two halves split left/right were truncated in
+                // the Codex column.
+                let soon = credits.nearestExpiry.map { $0.timeIntervalSinceNow < 3 * 86400 } ?? false
+                (Text("\(credits.count) \(credits.count == 1 ? "reset" : "resets") in the pocket").foregroundColor(palette.dim)
+                    + Text(credits.nearestExpiry.map { " · nearest expires \(Fmt.dateTime($0))" } ?? "")
+                    .fontWeight(.semibold).foregroundColor(soon ? palette.amber : palette.fg))
+                    .font(.system(size: 10.5 * S))
+                    .lineLimit(1).minimumScaleFactor(0.85)
+                    .padding(.vertical, 1.5 * S)
+            }
             if let reading = state.reading, !reading.byModel.isEmpty {
                 Text(reading.byModel.prefix(4).map { "\($0.model) \(Fmt.dollars($0.dollars))" }.joined(separator: " · "))
                     .font(.system(size: 10.5 * S)).foregroundStyle(palette.dim)

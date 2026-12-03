@@ -41,6 +41,11 @@ struct TanksStateWriter: Sendable {
                 entry["fetched_at"] = OpenUsageISO8601.string(from: reading.fetchedAt)
                 entry["status"] = Self.statusText(reading.status)
                 if let plan = reading.plan { entry["plan"] = plan }
+                if let credits = reading.resetCredits {
+                    var r: [String: Any] = ["count": credits.count]
+                    if let e = credits.nearestExpiry { r["nearest_expires_at"] = OpenUsageISO8601.string(from: e) }
+                    entry["reset_credits"] = r
+                }
             }
             accounts.append(entry)
         }
