@@ -103,8 +103,14 @@ struct ClaudeUsageClient: Sendable {
     /// User-Agent it doesn't recognize as Claude Code comes back `eligible: false,
     /// ineligible_reason: "surface"` with no grants.
     func fetchResetGrants(accessToken: String) async throws -> HTTPResponse {
-        try await sendUsageRequest(url: Self.resetGrantsURL, accessToken: accessToken)
+        // Tanks 2026-12-03: `claude-code/<v>` (the usage read's agent) comes back
+        // `ineligible_reason: "surface"`; Claude Code's own `claude-cli/<v> (external, cli)` gets the grants.
+        var headers = Self.claudeCodeHeaders(accessToken)
+        headers["User-Agent"] = Self.grantsUserAgent
+        return try await httpClient.send(HTTPRequest(method: "GET", url: Self.resetGrantsURL, headers: headers, timeout: 10))
     }
+
+    static let grantsUserAgent = "claude-cli/\(claudeCodeVersion) (external, cli)"
 
     private func sendUsageRequest(url: URL, accessToken: String) async throws -> HTTPResponse {
         try await httpClient.send(
@@ -145,7 +151,7 @@ struct ClaudeUsageClient: Sendable {
     }
 
     /// Tracks Claude Code: Anthropic's grants check rejects old versions (`ineligible_reason: cli_version`).
-    static let claudeCodeVersion = "2.1.294"
+    static let claudeCodeVersion = "2.1.296"
 
     func fetchProfile(accessToken: String) async throws -> HTTPResponse {
         do {
