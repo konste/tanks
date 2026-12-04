@@ -19,12 +19,12 @@ final class CLIProxyHubTests: XCTestCase {
     ]}
     """#
 
-    func testEveryHubProviderWithARuntimeIsMirroredAndCursorIsNot() throws {
+    func testEveryHubProviderWithARuntimeIsMirroredAndCursorAndAntigravityAreNot() throws {
         let providers = ["antigravity", "devin", "xai", "cursor", "gemini"]
         let body = #"{"files":["# + providers.map { #"{"id":"\#($0)","auth_index":"\#($0)-index","provider":"\#($0)","account_type":"oauth"}"# }
             .joined(separator: ",") + "]}"
         let logins = try HubLogin.listing(from: Data(body.utf8))
-        XCTAssertEqual(logins.map(\.kind), [.antigravity, .devin, .grok, nil, nil], "Cursor's hub login holds an API key, not a session")
+        XCTAssertEqual(logins.map(\.kind), [nil, .devin, .grok, nil, nil], "Antigravity is no longer supported; Cursor's hub login holds an API key, not a session")
     }
 
     func testAnAPIKeyEntryOrAnUncallableEntryIsNotMirrored() throws {
@@ -108,10 +108,7 @@ final class CLIProxyHubTests: XCTestCase {
 
         let next = [login("b", "codex", index: "moved"), login("c", "claude", disabled: true), login("d", "claude")]
         try store.mirror(next, from: hub.id)
-        XCTAssertEqual(store.accounts.map(\.label), ["Direct", "a", "b", "d"], "a disabled login disappears and a new one is added last")
-        try store.mirror(next, from: hub.id)
-
-        XCTAssertEqual(store.accounts.map(\.label), ["Direct", "b", "d"], "a login two listings lack disappears")
+        XCTAssertEqual(store.accounts.map(\.label), ["Direct", "b", "d"], "gone and disabled logins disappear, and a new one is added last")
         XCTAssertEqual(store.accounts.first { $0.id == b.id }?.hub?.authIndex, "moved", "a renamed hub file is relinked, not re-added")
         XCTAssertEqual(try [a, c].map { try vault.load($0.id) }, [nil, nil], "the gone and disabled logins' credentials are deleted")
 
