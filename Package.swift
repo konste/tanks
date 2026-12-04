@@ -16,6 +16,8 @@ let package = Package(
             name: "OpenUsage",
             dependencies: [],
             path: "Sources/OpenUsage",
+            // script/build_and_run.sh and script/release.sh compile the catalog into the app bundle.
+            exclude: ["Localizable.xcstrings"],
             resources: [
                 .copy("Resources/ProviderIcons")
             ],
