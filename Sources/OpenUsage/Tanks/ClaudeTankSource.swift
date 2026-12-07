@@ -136,7 +136,13 @@ struct ClaudeTankSource: TankSource {
     private func fetchUsage() async throws -> AccountReading {
         if isActive() {
             if let reading = allowanceProbeReading() { return reading }
-            if let backoff = allowanceProbeBackoffSeconds() {
+            if let (backoff, reason) = allowanceProbeBackoff() {
+                // The probe backs off for two causes. A dead CLI login (live keychain item blanked by
+                // Claude Code once its refresh window closed, 2026-12-07) needs a sign-in, which
+                // the panel prints; a 429 is a plain wait.
+                if reason.contains("credentials expired") {
+                    throw TankSourceError.refreshFailed("CLI sign-in expired; run claude, then /login as \(account.email)")
+                }
                 throw TankSourceError.rateLimited(retryAfterSeconds: backoff)
             }
         }
@@ -234,15 +240,17 @@ struct ClaudeTankSource: TankSource {
         return Tank(key: key, label: label, used: used, limit: 100, format: .percent, resetsAt: resets, periodSeconds: period)
     }
 
-    /// `nil` means no active backoff (file missing, unparsable, or `next_allowed_at` already past) —
-    /// the caller proceeds to its own fetch as normal. Otherwise the whole seconds still left to wait.
-    private func allowanceProbeBackoffSeconds() -> Int? {
+    /// `nil` means no active backoff (file missing, unparsable, or `next_allowed_at` already past):
+    /// the caller proceeds to its own fetch as normal. Otherwise the whole seconds still left to wait
+    /// and the probe's stated reason.
+    private func allowanceProbeBackoff() -> (seconds: Int, reason: String)? {
         guard let text = try? files.readTextIfPresent(config.claudeAllowanceProbeBackoffPath.expandingTilde),
               let data = text.data(using: .utf8), let doc = ProviderParse.jsonObject(data),
               let nextText = doc["next_allowed_at"] as? String, let next = OpenUsageISO8601.date(from: nextText)
         else { return nil }
         let remaining = next.timeIntervalSince(now())
-        return remaining > 0 ? Int(remaining.rounded(.up)) : nil
+        guard remaining > 0 else { return nil }
+        return (Int(remaining.rounded(.up)), doc["reason"] as? String ?? "")
     }
 
     // MARK: - Mapping

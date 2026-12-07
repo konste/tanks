@@ -217,6 +217,11 @@ private struct AccountBlock: View {
             if let reading = state.reading, case .signedOut(let reason) = reading.status {
                 Text(reason).font(.system(size: 10.5 * S)).foregroundStyle(palette.blue).lineLimit(2)
                     .padding(.vertical, 4 * S)
+            } else if let reading = state.reading, case .stale(let reason) = reading.status,
+                      reason.hasPrefix("token refresh failed") || reason.hasPrefix("not signed in") {
+                // Gauges keep their last values; this line says why they stopped moving.
+                Text(reason).font(.system(size: 10.5 * S)).foregroundStyle(palette.amber).lineLimit(2)
+                    .padding(.vertical, 2 * S)
             } else if state.projections.isEmpty {
                 Text(state.lastError ?? "waiting for first reading…").font(.system(size: 10.5 * S)).foregroundStyle(palette.dim2)
                     .padding(.vertical, 4 * S)
