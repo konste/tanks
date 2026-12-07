@@ -76,6 +76,12 @@ struct ClaudeTankSource: TankSource {
         clientID: "9d1c250a-e61b-44d9-88ed-5944d1962f5e"
     )
 
+    /// The panel matches this text to offer the copyable `loginCommand`.
+    static let signInExpired = "CLI sign-in expired"
+
+    /// One line that signs the CLI back in as `email`, opening the browser with the email filled in.
+    static func loginCommand(email: String) -> String { "claude auth login --email \(email)" }
+
     var account: TankAccount
     var config: TanksConfig
     var keychain: KeychainAccessing = SecurityKeychainAccessor()
@@ -141,7 +147,7 @@ struct ClaudeTankSource: TankSource {
                 // Claude Code once its refresh window closed, 2026-12-07) needs a sign-in, which
                 // the panel prints; a 429 is a plain wait.
                 if reason.contains("credentials expired") {
-                    throw TankSourceError.refreshFailed("CLI sign-in expired; run claude, then /login as \(account.email)")
+                    throw TankSourceError.refreshFailed(Self.signInExpired)
                 }
                 throw TankSourceError.rateLimited(retryAfterSeconds: backoff)
             }

@@ -29,7 +29,11 @@ enum TanksSnapshot {
             }
             // Give the staggered sources a chance to all report once.
             try? await Task.sleep(for: .seconds(fixture == nil ? 12 : 0))
-            if fixture == "attention" { container.store.applyFixture(Self.attentionFixture(container.config), activeIDs: Self.attentionActive) }
+            if fixture == "attention" {
+                container.store.applyFixture(Self.attentionFixture(container.config), activeIDs: Self.attentionActive)
+                container.store.applyFixtureFailure(TankAccountID(vendor: .claude, slot: .secondary),
+                                                    reason: TankSourceError.refreshFailed(ClaudeTankSource.signInExpired).localizedDescription)
+            }
             try? await Task.sleep(for: .milliseconds(300))
             do {
                 try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)

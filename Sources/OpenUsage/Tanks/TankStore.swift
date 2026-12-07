@@ -56,6 +56,9 @@ final class TankStore {
         for reading in readings { apply(reading, to: reading.account.id) }
     }
 
+    /// Snapshot fixture only: shows `id` as a failed poll over its last reading.
+    func applyFixtureFailure(_ id: TankAccountID, reason: String) { markStale(id, reason: reason) }
+
     func orderedStates(for vendor: Vendor) -> [AccountState] {
         let pair = AccountSlot.allCases.compactMap { states[TankAccountID(vendor: vendor, slot: $0)] }
         return pair.sorted { $0.isActive && !$1.isActive }

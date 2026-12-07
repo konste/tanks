@@ -217,11 +217,11 @@ private struct AccountBlock: View {
             if let reading = state.reading, case .signedOut(let reason) = reading.status {
                 Text(reason).font(.system(size: 10.5 * S)).foregroundStyle(palette.blue).lineLimit(2)
                     .padding(.vertical, 4 * S)
-            } else if let reading = state.reading, case .stale(let reason) = reading.status,
-                      reason.hasPrefix("token refresh failed") || reason.hasPrefix("not signed in") {
-                // Gauges keep their last values; this line says why they stopped moving.
-                Text(reason).font(.system(size: 10.5 * S)).foregroundStyle(palette.amber).lineLimit(2)
-                    .padding(.vertical, 2 * S)
+            } else if !(state.reading?.isLive ?? false),
+                      state.lastError?.contains(ClaudeTankSource.signInExpired) == true {
+                // Gauges keep their last values; this line says why they stopped moving and copies
+                // the one-line fix (his ask 2026-12-07).
+                SignInExpiredLine(email: state.account.email, palette: palette)
             } else if state.projections.isEmpty {
                 Text(state.lastError ?? "waiting for first reading…").font(.system(size: 10.5 * S)).foregroundStyle(palette.dim2)
                     .padding(.vertical, 4 * S)
@@ -284,6 +284,38 @@ private struct AccountBlock: View {
     /// the window names ("5-hour") do.
     static func labelWidth(_ vendor: Vendor) -> CGFloat {
         vendor == .cursor ? 80 : 40
+    }
+}
+
+// MARK: - Sign-in expired
+
+/// "CLI sign-in expired" plus a link that copies the one-line login for this account.
+private struct SignInExpiredLine: View {
+    var email: String
+    var palette: TanksPalette
+    @State private var copied = false
+
+    var body: some View {
+        let command = ClaudeTankSource.loginCommand(email: email)
+        HStack(spacing: 6 * S) {
+            Text(ClaudeTankSource.signInExpired).foregroundStyle(palette.amber)
+            Spacer(minLength: 0)
+            Button(copied ? "copied" : "copy login command") {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(command, forType: .string)
+                copied = true
+                Task { @MainActor in
+                    try? await Task.sleep(for: .seconds(2))
+                    copied = false
+                }
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(palette.link)
+            .hoverTip("\(command)\nPaste it into a terminal; the browser opens with the email filled in.", tapToggles: false)
+        }
+        .font(.system(size: 10.5 * S))
+        .lineLimit(1)
+        .padding(.vertical, 2 * S)
     }
 }
 
