@@ -35,20 +35,34 @@ final class TanksNotifier {
     static let silentPost: @MainActor (Advice) async -> Bool = { _ in true }
 
     func consider(_ advice: [Advice]) {
-        for item in advice where item.notifies && posted[item.key] == nil {
-            posted[item.key] = now().timeIntervalSince1970
+        let current = now().timeIntervalSince1970
+        // Expire first: a key loaded from a previous launch past its TTL must not silence this pass.
+        expire()
+        for item in advice where item.notifies {
+            let key = item.notifyKey ?? item.key
+            // A window whose reset is already past is a stale reading: on 2026-12-10 admin's
+            // 5-hour bar stayed at 100% after its 17:30 reset, expire() dropped the key on every
+            // pass, and the same banner posted about 30 times in 25 minutes.
+            guard posted[key] == nil, !Self.windowHasReset(key, at: current) else { continue }
+            posted[key] = current
             persist()
             Task { [post] in
                 if await !post(item) {
                     // Delivery failed (not authorized yet): allow a retry on the next pass.
                     await MainActor.run {
-                        self.posted[item.key] = nil
+                        self.posted[key] = nil
                         self.persist()
                     }
                 }
             }
         }
         expire()
+    }
+
+    /// The key's window stamp (the reset's unix time) is in the past.
+    static func windowHasReset(_ key: String, at current: Double) -> Bool {
+        guard let stamp = key.split(separator: ":").last, let reset = Double(stamp) else { return false }
+        return reset <= current
     }
 
     /// Drops keys whose window has reset (the stamp is the reset's unix time) and unstamped keys

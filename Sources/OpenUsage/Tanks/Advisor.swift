@@ -20,6 +20,9 @@ struct Advice: Sendable, Hashable, Identifiable {
     var action: Action?
     /// Whether this advice also posts a macOS notification (rules 1 and 4 only).
     var notifies: Bool = false
+    /// The key a notification is remembered by, when it differs from `key`. The window rules use
+    /// one per account, window and level, so switch-now and runs-dry share it.
+    var notifyKey: String? = nil
 
     var id: String { key }
 }
@@ -43,6 +46,15 @@ enum Advisor {
     static let otherHeadroom = 0.30
     static let spareCapacity = 0.30
     static let creditsGuard = 0.80
+    /// The two fill levels a window notifies at, once each per window (his ask 2026-12-10, after
+    /// about 30 identical banners at the end of one 5-hour window): 97% and 100%.
+    static let notifyLevels = [100, 97]
+
+    /// The highest notify level `fill` has reached, by the same rounding the panel shows.
+    static func notifyLevel(_ fill: Double) -> Int? {
+        let shown = Int((fill * 100).rounded())
+        return notifyLevels.first { shown >= $0 }
+    }
 
     static func advise(_ assessments: [AccountAssessment], now: Date = Date()) -> [Advice] {
         var out: [Advice] = []
@@ -96,12 +108,14 @@ enum Advisor {
                 : "hits 100% at \(Fmt.clock(crossesAt))"
             let base = "\(vendor(active)) / \(active.account.label) \(tank.label) \(when) — \(otherText)."
             let detail = burnDetail(projection)
+            let level = notifyLevel(projection.fill)
+            let notifyKey = level.map { "window:\(active.account.id):\(tank.key):\($0):\(Fmt.windowStamp(tank))" }
             if urgent && otherHasRoom, let other {
                 out.append(Advice(
                     key: "switch-now:\(active.account.id):\(tank.key):\(Fmt.windowStamp(tank))",
                     severity: .alert, vendor: active.account.id.vendor,
                     text: "Switch now — " + base, detail: detail,
-                    action: .switchTo(other.account.id), notifies: true
+                    action: .switchTo(other.account.id), notifies: level != nil, notifyKey: notifyKey
                 ))
             } else if otherHasRoom, let other, minutesToFull > 3600 {
                 let switchAt = crossesAt.addingTimeInterval(-switchNowMinutes)
@@ -116,7 +130,7 @@ enum Advisor {
                     key: "runs-dry:\(active.account.id):\(tank.key):\(Fmt.windowStamp(tank))",
                     severity: urgent ? .alert : .warn, vendor: active.account.id.vendor,
                     text: base + (other == nil ? "" : " No headroom on the other account."), detail: detail,
-                    notifies: urgent
+                    notifies: level != nil, notifyKey: notifyKey
                 ))
             }
         }

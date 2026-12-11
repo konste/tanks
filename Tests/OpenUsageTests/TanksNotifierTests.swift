@@ -59,10 +59,44 @@ final class TanksNotifierTests: XCTestCase {
         let later = TanksNotifier(post: { posts.append($0.key); return true }, defaults: defaults, now: at(3000))
         later.consider([])
         XCTAssertEqual(defaults.dictionary(forKey: TanksNotifier.postedKey)?.count, 0)
-        later.consider([item])
+        let nextWindow = advice("runs-dry:codex/primary:month:5000")
+        later.consider([nextWindow])
         await Task.yield()
 
-        XCTAssertEqual(posts, [item.key])
+        XCTAssertEqual(posts, [nextWindow.key])
+    }
+
+    /// 2026-12-10: admin's 5-hour reading stayed at 100% after its reset; each pass re-posted.
+    func testStaleWindowPastItsResetNeverPosts() async {
+        let defaults = freshDefaults()
+        var posts: [String] = []
+        let notifier = TanksNotifier(post: { posts.append($0.key); return true }, defaults: defaults, now: at(3000))
+        let stale = advice("runs-dry:claude/secondary:5-hour:2000")
+        for _ in 0..<30 { notifier.consider([stale]) }
+        await Task.yield()
+
+        XCTAssertEqual(posts, [])
+    }
+
+    func testNotifyKeyDedupesAcrossAdviceKinds() async {
+        let defaults = freshDefaults()
+        var posts: [String] = []
+        let notifier = TanksNotifier(post: { posts.append($0.key); return true }, defaults: defaults, now: at(1000))
+        var switchNow = advice("switch-now:claude/secondary:5-hour:2000")
+        switchNow.notifyKey = "window:claude/secondary:5-hour:97:2000"
+        var runsDry = advice("runs-dry:claude/secondary:5-hour:2000")
+        runsDry.notifyKey = "window:claude/secondary:5-hour:97:2000"
+        var full = advice("runs-dry:claude/secondary:5-hour:2000")
+        full.notifyKey = "window:claude/secondary:5-hour:100:2000"
+
+        notifier.consider([switchNow])
+        notifier.consider([runsDry])
+        notifier.consider([runsDry])
+        notifier.consider([full])
+        notifier.consider([full])
+        await Task.yield()
+
+        XCTAssertEqual(posts, [switchNow.key, full.key])
     }
 
     func testUnstampedKeyExpiresAfterADay() async {

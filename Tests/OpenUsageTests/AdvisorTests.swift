@@ -45,6 +45,27 @@ final class AdvisorTests: XCTestCase {
         XCTAssertEqual(switchNow?.action, .switchTo(TankAccountID(vendor: .claude, slot: .secondary)))
     }
 
+    /// His ask 2026-12-10: a window notifies once at 97% and once at 100%, nothing else.
+    func testWindowNotifiesOnlyAt97And100() {
+        func fiveHour(_ fill: Double) -> Advice? {
+            Advisor.advise([
+                assessment(.primary, active: true, fiveHour: fill, week: 0.28),
+                assessment(.secondary, active: false, fiveHour: 0.0, week: 1.0),
+            ], now: now).first { $0.key.contains(":5-hour:") }
+        }
+
+        for fill in [0.90, 0.93, 0.964] {
+            XCTAssertFalse(fiveHour(fill)?.notifies ?? true, "\(fill)")
+        }
+        let at97 = fiveHour(0.97)
+        XCTAssertTrue(at97?.notifies ?? false)
+        XCTAssertTrue(at97?.notifyKey?.contains(":97:") ?? false, at97?.notifyKey ?? "")
+        XCTAssertEqual(fiveHour(0.99)?.notifyKey, at97?.notifyKey)
+        let at100 = fiveHour(1.0)
+        XCTAssertTrue(at100?.notifyKey?.contains(":100:") ?? false, at100?.notifyKey ?? "")
+        XCTAssertEqual(fiveHour(0.996)?.notifyKey, at100?.notifyKey)
+    }
+
     func testWindowStampIgnoresSecondLevelDrift() {
         func tank(_ reset: Double) -> Tank {
             Tank(key: "month", label: "month", used: 0, limit: 100, format: .percent, resetsAt: Date(timeIntervalSince1970: reset))
