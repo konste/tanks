@@ -2,46 +2,44 @@
 
 How each provider signs in and what its card shows.
 
-- Every value comes from the provider's API. The one estimate is ChatGPT's credits, at 4¢ each.
+- Every value comes from the provider. The one estimate is ChatGPT's credits, at 4¢ each.
 - OpenUsage computes no spend from logs and applies no model pricing. A metric the provider does not
-  report stays hidden.
-- Time ranges (Today, Yesterday, This Week, and the like) always show, at 0 when the provider
-  reports nothing.
-- Balances show even at `$0 left`.
-- Extra Usage shows while the provider has it on, even at `$0`, and hides while it is off.
+  report stays hidden. [All Usage](dashboard.md#all-usage) lists the ones that show at zero.
 
 | Provider | Sign-in | Card shows |
 |---|---|---|
 | Claude | Browser (claude.ai OAuth) | Session, Weekly, Sonnet, Fable, Extra Usage, Limit Resets |
 | ChatGPT | Browser (OpenAI OAuth), with a device-code fallback | Session, Weekly, Spark, Spark Weekly, Extra Usage, Credit Limit, Limit Resets, Today, Yesterday, Last 30 Days |
-| Cursor | Browser (cursor.com) | Total Usage, Cursor Models, Other Models, Extra Usage, Grok Bot, Requests, Credits, Today, Yesterday, Last 30 Days |
+| Grok Build | Browser (cursor.com) | Total Usage, Build Models, Other Models, Extra Usage, Grok Bot, Requests, Credits, Today, Yesterday, Last 30 Days |
 | Amp | Device code (Amp) | Agent Usage, Orb Hours, Amp Free, Credits |
+| Antigravity | Google through the Antigravity CLI | Gemini 5h, Gemini Weekly, Argon Weekly, Other 5h, Other Weekly |
 | Copilot | Device code (GitHub or GHE.com) | Credits, Extra Usage, Chat, Completions |
 | Copilot organization | Organization and token | Org Credits, Org Spend |
 | Devin | Browser (devin.ai) | Daily, Weekly, Extra Usage |
 | Grok | Device code (xAI) | Weekly, Extra Usage |
 | Muse Code | Device code (Meta) | Session, Weekly |
 | Ollama | API key | Session, Weekly, Monthly, Extra Usage, Today, Yesterday, Last 30 Days, Requests |
-| OpenCode | Device code (OpenCode Console) | Session, Weekly, Monthly |
+| OpenCode | Device code (OpenCode Console) or Go API key | Session, Weekly, Monthly |
 | OpenRouter | Management API key, or a standard API key | Balance, Today, Yesterday, This Week, This Month, Prior 30 Days, Key Limit, Budget, Free Requests |
 | Z.ai | API key | Session, Weekly, Web Searches, Limit Resets |
 
 ## What you grant
 
-Each OAuth sign-in asks for the least the card needs. A refresh never asks for more than the sign-in
-did, except Claude's: it asks for today's scopes and falls back to the old ones when Anthropic refuses. The token is stored in the app's Keychain.
+OpenUsage stores the OAuth tokens it manages in its Keychain. A refresh asks for the original scopes,
+except for Claude, which asks for today's scopes and falls back to the old ones when Anthropic refuses.
 
 | Provider | Scopes requested | Notes |
 |---|---|---|
 | Claude | `user:profile`, `user:inference` | Anthropic only lets a token with `user:inference` spend a reset, so OpenUsage asks for it. That scope also lets the token run Claude on your plan; OpenUsage never does. The token cannot create API keys or reach Claude Code sessions, MCP servers, or uploads. |
 | ChatGPT | `openid profile email offline_access` | Plain OpenID Connect. The email names the account. |
-| Cursor | none | Cursor's sign-in returns a dashboard session with no scopes. |
+| Grok Build | none | Grok Build's sign-in returns a dashboard session with no scopes. |
 | Amp | none | The same device sign-in the Amp CLI uses. The token lasts five minutes, so OpenUsage renews it before each read. |
+| Antigravity | Managed by `agy` | The official CLI signs in with Google and manages the token. |
 | Copilot | `read:user` (ignored by GitHub) | GitHub ignores the scopes a GitHub App asks for, so OpenUsage cannot narrow the token. It reads only your login and your quota with it. |
 | Copilot organization | none; you create the token | A fine-grained personal access token with Organization permissions, Administration, Read-only, from an organization owner or billing manager. |
 | Devin | none | The same sign-in the Devin CLI uses, so the session token it returns can do what the CLI can. OpenUsage only reads your quota with it. |
 | Grok | `openid email offline_access grok-cli:access` | OpenUsage doesn't ask for `api:access`, which would let the token run Grok models. |
-| OpenCode | none | The same device sign-in the OpenCode CLI uses to connect a Console account, scoped to the workspace you pick. |
+| OpenCode Console | none | The same device sign-in the OpenCode CLI uses to connect a Console account, scoped to the workspace you pick. |
 | Muse Code | none | Meta's device sign-in takes no scopes. The usage read also returns the account's Model API key, which OpenUsage never reads or stores. |
 
 A narrower grant applies the next time you add an account. To get it for an existing account, remove
@@ -87,22 +85,24 @@ The card reads these reports once an hour, at the start of a UTC day, and on ⌘
 yesterday's counts can't be read, that range reads 0, and Last 30 Days still includes the older
 days.
 
-## Cursor
+## Grok Build
+
+Grok Build is the app Cursor became on November 30, 2026.
 
 - Sign in through cursor.com in your browser.
 - Extra Usage is on-demand usage and resets with the billing cycle. It hides when on-demand usage is
   off (no spend limit, or a $0 one). When the limit is the team's shared pool and not yours, the row
   reads Team Spend.
-- Credits reads `$0 left` when Cursor reports none.
-- A unified account (Cursor, X and Grok merged) has one weekly included pool, so it shows Total Usage
-  for that pool and no Cursor Models, Other Models, or Grok Bot rows. Credits is the balance on the
+- Credits reads `$0 left` when Grok Build reports none.
+- A unified account (Grok Build, X and Grok merged) has one weekly included pool, so it shows Total Usage
+  for that pool and no Build Models, Other Models, or Grok Bot rows. Credits is the balance on the
   dashboard's Credits card. Extra Usage is the dashboard's Additional usage: what this month's usage
   past the pool cost, paid from credits. With no monthly limit it shows only that amount, even at $0;
   with a limit it shows against the limit and resets with the month. It hides when additional usage
   is off.
 
-Today, Yesterday, and Last 30 Days show what Cursor charged and the tokens it reported, from the
-usage history on Cursor's Usage page. The charge counts only on-demand usage. Included usage and
+Today, Yesterday, and Last 30 Days show what Grok Build charged and the tokens it reported, from the
+usage history on Grok Build's Usage page. The charge counts only on-demand usage. Included usage and
 errored or free requests count as $0. Tokens count every event.
 
 How the history is read:
@@ -111,7 +111,7 @@ How the history is read:
 - Today and yesterday on every refresh. An older day until one read of it succeeds.
 - Days are kept in memory, so the first refresh after a launch reads all 30 days again.
 - A failed day adds nothing to a range.
-- If Cursor rate-limits a read, the retry waits for its Retry-After, or an hour.
+- If Grok Build rate-limits a read, the retry waits for its Retry-After, or an hour.
 
 ## Amp
 
@@ -124,6 +124,20 @@ How the history is read:
   - **Credits**: your individual credits, even at `$0 left`.
 - Each row shows only when Amp reports it. Agent Usage and Orb Hours reset at the end of the billing
   period Amp reports. Amp gives no time for the daily Amp Free reset, so that row has none.
+
+## Antigravity
+
+- [Install Google's Antigravity CLI](https://antigravity.google/docs/cli/getting-started)
+  (`agy` 1.5.22 or later). OpenUsage checks `~/.local/bin`, `/opt/homebrew/bin`, and `/usr/local/bin`.
+- Choose **Antigravity** in Accounts, sign in with Google, and paste the code into OpenUsage.
+  If the browser stays closed, choose **Open Browser** or **Copy Link**.
+- Each account gets a private CLI profile. The CLI's `cli.log` link can stay in place between
+  refreshes. [Older accounts need to sign in again](accounts.md#sign-in-again).
+- OpenUsage runs `agy usage --json` at sign-in and when you refresh manually. Press **⌘R** or choose
+  **Refresh** on the account. The last reading stays visible between refreshes. See
+  [Google’s guidance on polling](https://github.com/google-antigravity/antigravity-cli/issues/2053#issuecomment-7276575602).
+- Gemini and Other (Claude and GPT) each have five-hour and weekly limits when reported. Argon Weekly appears
+  only when Google reports a separate allowance. An unused window can have no reset time.
 
 ## Copilot
 
@@ -190,9 +204,9 @@ UTC day, and on ⌘R.
 - The card shows the session, weekly, and monthly caps, and the plan the Console names: Go, Go Plus, or
   Go Teams. If the plan read fails, the card keeps its caps and shows no plan until the next try an hour
   later.
-- An account added earlier with an API key keeps reading its caps but shows no plan, since the key can't
-  read it. Its page offers **Sign In Again…**, which switches it to the sign-in and keeps its name, order,
-  and settings.
+- If you only have a Go API key, choose **Use an API Key**. It reads the same caps without the plan
+  name. To change the key, choose **Replace API Key…** on the account's page. To switch to Console
+  sign-in, choose **Sign In Again…**. Both keep the account's name, order, and settings.
 
 ## OpenRouter
 

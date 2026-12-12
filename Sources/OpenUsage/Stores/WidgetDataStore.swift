@@ -5,7 +5,8 @@ import Observation
 @Observable
 final class WidgetDataStore {
     @ObservationIgnored private var registry: WidgetRegistry
-    @ObservationIgnored private var providersByID: [String: ProviderRuntime]
+    /// Every account's runtime. The container swaps them in place on an account change.
+    @ObservationIgnored private(set) var providersByID: [String: ProviderRuntime]
     private let cache: ProviderSnapshotCache
     private let defaults: UserDefaults
     private let now: () -> Date
@@ -14,8 +15,6 @@ final class WidgetDataStore {
 
     private static let meterStyleKey = "meterStyle"
     private static let resetDisplayModeKey = "resetDisplayMode"
-    private static let menuBarLimitKey = "menuBarLimit"
-    private static let menuBarAlwaysShowsKey = "menuBarAlwaysShows"
     private static let priorityWarningKey = "priorityWarning"
     private static let priorityCriticalKey = "priorityCritical"
     private static let priorityBurningFastKey = "priorityBurningFast"
@@ -39,15 +38,6 @@ final class WidgetDataStore {
 
     var resetDisplayMode: ResetDisplayMode {
         didSet { defaults.set(resetDisplayMode.rawValue, forKey: Self.resetDisplayModeKey) }
-    }
-
-    var menuBarLimit: MenuBarLimit {
-        didSet { defaults.set(menuBarLimit.rawValue, forKey: Self.menuBarLimitKey) }
-    }
-
-    /// The menu bar lists every Priority section in the tab's order instead of only what's running out.
-    var menuBarAlwaysShows: Bool {
-        didSet { defaults.set(menuBarAlwaysShows, forKey: Self.menuBarAlwaysShowsKey) }
     }
 
     var priorityLimits: PriorityLimits {
@@ -75,7 +65,7 @@ final class WidgetDataStore {
     /// The limits that were burning fast at their last reading, with their window's reset. See `BurningFast`.
     private(set) var burningFastWindows: [String: Date] = [:]
 
-    /// What Priority and the menu bar list as burning fast, or nil while the setting is off.
+    /// What Priority lists as burning fast, or nil while the setting is off.
     var burningFast: BurningFast? {
         showsBurningFast ? BurningFast(latched: burningFastWindows) : nil
     }
@@ -83,8 +73,7 @@ final class WidgetDataStore {
     init(
         registry: WidgetRegistry,
         providers: [ProviderRuntime],
-        cache: ProviderSnapshotCache = ProviderSnapshotCache(),
-        defaults: UserDefaults = .standard,
+        defaults: UserDefaults,
         now: @escaping () -> Date = Date.init,
         providerRefreshTimeout: TimeInterval = WidgetDataStore.defaultProviderRefreshTimeout,
         offlineRetryDelays: [TimeInterval] = RefreshSetting.offlineRetryDelays,
@@ -92,24 +81,21 @@ final class WidgetDataStore {
         precondition(providerRefreshTimeout > 0)
         self.registry = registry
         self.providersByID = Dictionary(uniqueKeysWithValues: providers.map { ($0.provider.id, $0) })
-        self.cache = cache
+        self.cache = ProviderSnapshotCache(userDefaults: defaults)
         self.defaults = defaults
         self.now = now
         self.providerRefreshTimeout = providerRefreshTimeout
         self.offlineRetryDelays = offlineRetryDelays
         self.meterStyle = defaults.enumValue(forKey: Self.meterStyleKey, default: .remaining)
         self.resetDisplayMode = defaults.enumValue(forKey: Self.resetDisplayModeKey, default: .relative)
-        self.menuBarLimit = defaults.enumValue(forKey: Self.menuBarLimitKey, default: .upToThree)
-        self.menuBarAlwaysShows = defaults.bool(forKey: Self.menuBarAlwaysShowsKey)
         self.priorityLimits = PriorityLimits(
             warning: defaults.object(forKey: Self.priorityWarningKey) as? Int ?? PriorityLimits.standard.warning,
             critical: defaults.object(forKey: Self.priorityCriticalKey) as? Int ?? PriorityLimits.standard.critical
         )
-        self.showsBurningFast = defaults.object(forKey: Self.priorityBurningFastKey) as? Bool ?? true
-        self.showsUseItOrLoseIt = defaults.object(forKey: Self.priorityUseItOrLoseItKey) as? Bool ?? true
-        self.showsPaceMarks = defaults.object(forKey: Self.paceMarksKey) as? Bool ?? false
-        let ids = Set(registry.providers.map(\.id))
-        self.snapshots = cache.load().filter { ids.contains($0.key) }
+        self.showsBurningFast = defaults.bool(forKey: Self.priorityBurningFastKey, default: true)
+        self.showsUseItOrLoseIt = defaults.bool(forKey: Self.priorityUseItOrLoseItKey, default: true)
+        self.showsPaceMarks = defaults.bool(forKey: Self.paceMarksKey, default: false)
+        self.snapshots = cache.load(for: registry.providers)
         for (id, snapshot) in snapshots { providersByID[id]?.restore(snapshot) }
     }
 
@@ -162,6 +148,7 @@ final class WidgetDataStore {
 
     @discardableResult
     func refresh(providerID: String, force: Bool = false, rereadHourly: Bool = false) async -> RefreshOutcome {
+        if !force, providersByID[providerID]?.provider.kind.refreshesAutomatically == false { return .skipped }
         if !force, let shown = snapshots[providerID],
            (0..<RefreshSetting.interval).contains(now().timeIntervalSince(shown.refreshedAt)) {
             AppLog.debug(.refresh, "cache hit \(providerID)")
@@ -189,7 +176,7 @@ final class WidgetDataStore {
         guard let provider = providersByID[providerID] else { return .skipped }
         let start = ProcessInfo.processInfo.systemUptime
         let work = Task { [providerRefreshTimeout, offlineRetryDelays] in
-            var retries = offlineRetryDelays[...]
+            var retries = provider.provider.kind.refreshesAutomatically ? offlineRetryDelays[...] : []
             while true {
                 if rereadHourly { provider.forgetHourlyReads() }
                 let result = await ProviderRefreshDeadline.run(timeout: providerRefreshTimeout) { () -> Result<ProviderSnapshot, RefreshFailure> in
@@ -252,7 +239,8 @@ final class WidgetDataStore {
         let backoff = RefreshBackoff.after(failure, previous: backoffs[providerID], now: now())
         backoffs[providerID] = backoff
         let wait = Int(backoff.retryAt.timeIntervalSince(now()))
-        AppLog.warn(.refresh, "\(providerID) failed: \(failure.logMessage) Next try in \(wait)s.")
+        let retry = providersByID[providerID]?.provider.kind.refreshesAutomatically == true ? " Next try in \(wait)s." : ""
+        AppLog.warn(.refresh, "\(providerID) failed: \(failure.logMessage)\(retry)")
         return .failed
     }
 
@@ -293,7 +281,11 @@ final class WidgetDataStore {
     }
 
     func notice(for providerID: String) -> String? {
-        backoffs[providerID] == nil ? snapshots[providerID]?.notice?.localized : errorMessage(for: providerID)
+        if backoffs[providerID] != nil { return errorMessage(for: providerID) }
+        if providersByID[providerID]?.provider.needsAntigravitySignIn == true, snapshots[providerID] == nil, inFlight[providerID] == nil {
+            return String(localized: "Sign in again with the Antigravity CLI to read usage.")
+        }
+        return snapshots[providerID]?.notice?.localized
     }
 
     func usageBreakdown(for descriptor: WidgetDescriptor) -> UsageBreakdown? {
@@ -304,9 +296,8 @@ final class WidgetDataStore {
         var result: WidgetData
         if let snapshot = snapshots[descriptor.providerID],
            let line = snapshot.line(label: descriptor.metricLabel)
-               ?? descriptor.unreportedValues.map({ .values(label: descriptor.metricLabel, values: $0) }),
-           let data = resolve(line, descriptor: descriptor) {
-            result = data
+               ?? descriptor.unreportedValues.map({ .values(label: descriptor.metricLabel, values: $0) }) {
+            result = resolve(line, descriptor: descriptor)
             result.title = snapshot.lineTitles?[descriptor.metricLabel]?.localized ?? result.title
         } else {
             result = descriptor.sample
@@ -325,8 +316,11 @@ final class WidgetDataStore {
         families(in: groups).flatMap(\.accounts)
     }
 
-    func families(in groups: [ProviderMetrics]) -> [DashboardFamily] {
-        DashboardFamily.make(groups: groups, isWaiting: { snapshots[$0.id] == nil && problem(for: $0.id) == nil }) {
+    func families(in groups: [ProviderMetrics], keeping selected: Set<String> = []) -> [DashboardFamily] {
+        DashboardFamily.make(groups: groups, keeping: selected, isWaiting: { provider in
+            snapshots[provider.id] == nil && (provider.kind.refreshesAutomatically || inFlight[provider.id] != nil)
+                && problem(for: provider.id) == nil
+        }) {
             DashboardLine(descriptor: $0, data: data(for: $0))
         }
     }
@@ -344,6 +338,9 @@ final class WidgetDataStore {
     func stalenessHint(for providerID: String) -> String? {
         let date = now()
         let backoff = backoffs[providerID]
+        if backoff == nil, snapshots[providerID] == nil, providersByID[providerID]?.provider.antigravityProfileID != nil {
+            return String(localized: "Choose Refresh or press ⌘R.")
+        }
         if let backoff, backoff.providerAsked, date < backoff.retryAt {
             let name = providersByID[providerID]?.provider.displayName ?? String(localized: "The provider")
             return String(localized: "\(name) asked OpenUsage to wait. Retrying at \(Formatters.compactClock(backoff.retryAt, now: date)).")
@@ -355,7 +352,7 @@ final class WidgetDataStore {
         return backoff?.providerAsked == true ? String(localized: "Waiting to retry after a rate limit.") : nil
     }
 
-    private func resolve(_ line: MetricLine, descriptor: WidgetDescriptor) -> WidgetData? {
+    private func resolve(_ line: MetricLine, descriptor: WidgetDescriptor) -> WidgetData {
         switch line {
         case .progress(_, let used, let limit, let format, let resetsAt, let periodDurationMs):
             let normalizedUsed = format == .percent ? ProviderParse.clampPercent(used) : used
@@ -368,7 +365,7 @@ final class WidgetDataStore {
                 resetsAt: resetsAt,
                 periodDurationMs: periodDurationMs
             )
-            result.sessionStartSignal = descriptor.sample.sessionStartSignal
+            result.startsOnFirstUse = descriptor.sample.startsOnFirstUse
             return result
         case .values(_, let values, let expiriesAt):
             var data = descriptor.sample

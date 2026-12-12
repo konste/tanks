@@ -34,6 +34,45 @@ final class PanelContentHeightTests: QuietWindowTestCase {
         XCTAssertEqual(hosted.panel.frame.maxY, top)
     }
 
+    func testCustomizeKeepsTheDashboardAndItsFooterInPlace() async throws {
+        let hosted = try await openWithController(accounts: ["Personal", "Work"])
+        try await waitUntil(timeout: .seconds(10)) { hosted.dataStore.refreshingProviderIDs.isEmpty && self.fitsContent(hosted) }
+        let dashboard = try XCTUnwrap(scrollViews(in: hosted.host).first)
+        let frame = hosted.panel.frame
+        let log = HeightLog(hosted.panel)
+        let slideID = hosted.popover.screenSlideID
+        let banner = NSHostingView(rootView: DisplaySettingsBannerCard()
+            .environment(hosted.popover)
+            .frame(width: PanelMetrics.width - 2 * PanelMetrics.margin))
+        let extraHeight = banner.fittingSize.height + PanelMetrics.sectionSpacing
+        XCTAssertGreaterThan(extraHeight, 60)
+        for editing in [true, false] {
+            hosted.popover.isCustomizingMenuBar = editing
+            try await settle(hosted)
+            XCTAssertEqual(hosted.popover.screenSlideID, slideID)
+            XCTAssertTrue(scrollViews(in: hosted.host).first === dashboard)
+            XCTAssertGreaterThan(dashboard.contentInsets.bottom, 0)
+            XCTAssertEqual(hosted.panel.frame.maxY, frame.maxY)
+            XCTAssertEqual(hosted.panel.frame.height, frame.height + (editing ? extraHeight : 0), accuracy: 1)
+            XCTAssertEqual(log.heights.count, editing ? 1 : 2, "The footer moved through \(log.heights)")
+        }
+        XCTAssertEqual(hosted.panel.frame, frame)
+    }
+
+    func testSwitchingToPriorityEndsCustomizationAndRestoresTheNormalTabHeight() async throws {
+        let hosted = try await openWithController(accounts: ["Personal", "Work"])
+        try await waitUntil(timeout: .seconds(10)) { hosted.dataStore.refreshingProviderIDs.isEmpty && self.fitsContent(hosted) }
+        let allUsage = hosted.panel.frame
+        hosted.popover.isCustomizingMenuBar = true
+        try await settle(hosted)
+        hosted.popover.dashboardTab = .priority
+        try await waitUntil { hosted.panel.frame != allUsage && self.fitsContent(hosted) }
+        XCTAssertFalse(hosted.popover.isCustomizingMenuBar)
+        hosted.popover.dashboardTab = .allUsage
+        try await waitUntil { hosted.panel.frame == allUsage && self.fitsContent(hosted) }
+        XCTAssertFalse(hosted.popover.isCustomizingMenuBar)
+    }
+
     func testAnOverTallDashboardRestsAtTheCap() async throws {
         let visible = try XCTUnwrap(NSScreen.main).visibleFrame
         let hosted = try await openWithController(accounts: (0...Int(visible.height / 80)).map { "Account \($0)" })
@@ -52,12 +91,7 @@ final class PanelContentHeightTests: QuietWindowTestCase {
         let from = hosted.popover.dashboardTab
         let to: DashboardTab = from == .priority ? .allUsage : .priority
         let start = hosted.panel.frame.height
-        nonisolated(unsafe) var heights: [CGFloat] = []
-        let panel = hosted.panel
-        let observer = NotificationCenter.default.addObserver(forName: NSWindow.didResizeNotification, object: panel, queue: nil) { _ in
-            MainActor.assumeIsolated { heights.append(panel.frame.height) }
-        }
-        defer { NotificationCenter.default.removeObserver(observer) }
+        let log = HeightLog(hosted.panel)
 
         let segmentWidth = (PanelMetrics.width - 2 * PanelMetrics.margin) / 2
         let index = CGFloat(DashboardTab.allCases.firstIndex(of: to) ?? 0)
@@ -66,7 +100,7 @@ final class PanelContentHeightTests: QuietWindowTestCase {
         try await Task.sleep(for: .milliseconds(700))
         try await waitUntil { self.fitsContent(hosted) }
 
-        XCTAssertEqual(heights.count, 1, "the panel animated through \(heights)")
+        XCTAssertEqual(log.heights.count, 1, "the panel animated through \(log.heights)")
     }
 
     /// A screen switch slides at AppKit's 0.25 s pace and drops the outgoing screen when it ends. The
@@ -95,7 +129,7 @@ final class PanelContentHeightTests: QuietWindowTestCase {
         let log = HeightLog(hosted.panel)
         hosted.popover.toggle(.accounts)
         try await Task.sleep(for: .milliseconds(120))
-        _ = hosted.accounts.add(kind: .claude, label: "Team", credential: .apiKey("key"))
+        _ = try hosted.accounts.add(kind: .claude, label: "Team", credential: .apiKey("key"))
         try await settle(hosted)
 
         assertMovesOnce(log.heights, from: start, to: hosted.panel.frame.height)
@@ -113,7 +147,7 @@ final class PanelContentHeightTests: QuietWindowTestCase {
         hosted.popover.toggle(.accounts)
         try await Task.sleep(for: .milliseconds(60))
         let corrected = log.heights.count
-        _ = hosted.accounts.add(kind: .claude, label: "Team", credential: .apiKey("key"))
+        _ = try hosted.accounts.add(kind: .claude, label: "Team", credential: .apiKey("key"))
         XCTAssertLessThan(ContinuousClock.now - opened, .milliseconds(300))
         try await settle(hosted)
 
@@ -182,7 +216,7 @@ final class PanelContentHeightTests: QuietWindowTestCase {
     func testOpeningOnAnotherScreenTakesItsHeightInOneStep() async throws {
         let log = HeightLog(nil)
         let hosted = try await openWithController(accounts: ["Personal", "Work"], screen: .accounts, log: log)
-        _ = hosted.accounts.add(kind: .claude, label: "Team", credential: .apiKey("key"))
+        _ = try hosted.accounts.add(kind: .claude, label: "Team", credential: .apiKey("key"))
         try await settle(hosted)
 
         XCTAssertLessThanOrEqual(log.heights.count, 2, "the panel animated open: \(log.heights)")
@@ -221,7 +255,7 @@ final class PanelContentHeightTests: QuietWindowTestCase {
         let hosted = try await hostPopover(accounts: accounts)
         let popover = hosted.popover
         let controller = PanelHeightController(
-            panel: hosted.panel, defaults: hosted.defaults, currentScreen: { popover.screen }, currentTab: { .priority }
+            panel: hosted.panel, defaults: hosted.defaults, currentPage: { PanelPage(popover.screen, tab: popover.dashboardTab) }
         )
         controller.installBridge()
         addTeardownBlock { withExtendedLifetime(controller) {} }
@@ -230,7 +264,7 @@ final class PanelContentHeightTests: QuietWindowTestCase {
         // The closed popover draws first, as it does from launch, so the view sees the panel open.
         hosted.host.layoutSubtreeIfNeeded()
         if let screen { popover.screen = screen }
-        controller.prepareForOpening(below: button, tab: .priority)
+        controller.prepareForOpening(below: button, page: PanelPage(popover.screen, tab: .priority))
         log?.watch(hosted.panel)
         hosted.open()
         XCTAssertEqual(hosted.panel.frame.maxY, (button.minY - PanelGeometry.topGap).rounded(.down))

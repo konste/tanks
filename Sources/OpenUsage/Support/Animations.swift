@@ -5,16 +5,9 @@ enum Motion {
     static let modeSwitch = Animation.easeInOut(duration: 0.18)
     /// AppKit's default animation pace, for screen slides, page pushes, and the segment thumb.
     static let navigation = Animation.easeInOut(duration: 0.25)
-
-    /// The single transaction policy behind Reduce Motion. `disablesAnimations` prevents inner
-    /// `.animation` modifiers from restoring motion after this root policy clears an explicit animation.
-    static func applyReduction(to transaction: inout Transaction, enabled: Bool) {
-        guard enabled else { return }
-        transaction.animation = nil
-        transaction.disablesAnimations = true
-    }
 }
 
+// Tanks: an explicit key in place of `@Entry`, because Command Line Tools ship no SwiftUIMacros plugin.
 private struct ReduceAnimationsKey: EnvironmentKey {
     static let defaultValue = false
 }
@@ -44,6 +37,8 @@ private struct ReduceAnimationsModifier: ViewModifier {
     }
 }
 
+/// The single transaction policy behind Reduce Motion. `disablesAnimations` prevents inner
+/// `.animation` modifiers from restoring motion after this root policy clears an explicit animation.
 private struct AnimationReductionModifier: ViewModifier {
     let enabled: Bool
 
@@ -51,7 +46,9 @@ private struct AnimationReductionModifier: ViewModifier {
         content
             .environment(\.reduceAnimations, enabled)
             .transaction { transaction in
-                Motion.applyReduction(to: &transaction, enabled: enabled)
+                guard enabled else { return }
+                transaction.animation = nil
+                transaction.disablesAnimations = true
             }
     }
 }

@@ -66,6 +66,19 @@ final class UnifiedAccountsTests: QuietWindowTestCase {
         family.accounts[0].lines.first { $0.descriptor.key == key }!
     }
 
+    func testMenuBarSelectionSurvivesUnificationWithoutAveragingMissingReadings() throws {
+        var missing = limit("Weekly", left: 100)
+        missing.hasData = false
+        let accounts = [missing, limit("Weekly", left: 9)].enumerated().map { index, data in
+            let provider = Provider(id: "claude@\(index)", kind: .claude)
+            let descriptor = WidgetDescriptor(provider: provider, key: "weekly", metricLabel: "Weekly", sample: data)
+            return DashboardAccount(provider: provider, lines: [DashboardLine(descriptor: descriptor, data: data)])
+        }
+        let unified = DashboardAccount.unifying(accounts)
+        let items = MenuBarContentBuilder.items(accounts: [unified], selected: ["claude@0.weekly"])
+        XCTAssertEqual(items.map(\.value), ["9%"])
+    }
+
     func testEachLimitShowsOnceAveragedOverTheAccountsThatHaveIt() {
         let family = robins
         XCTAssertEqual(family.accounts.count, 1)
@@ -117,13 +130,12 @@ final class UnifiedAccountsTests: QuietWindowTestCase {
     func testPriorityAndTheMenuBarCountAUnifiedLimitOnceWithoutInitials() {
         let low = family([("AM1", [("weekly", limit("Weekly", left: 10, resetsIn: day))]),
                           ("AM2", [("weekly", limit("Weekly", left: 20, resetsIn: day))])])
-        let board = PriorityBoard.make(accounts: low.accounts, pinned: ["claude@2.weekly"], now: now)
-        XCTAssertEqual(board.pinned.map(\.id), ["claude.unified.weekly"], "pinning one account's copy pins the unified limit")
-        XCTAssertTrue(board.attention.isEmpty)
+        let board = PriorityBoard.make(accounts: low.accounts, now: now)
+        XCTAssertEqual(board.attention.map(\.id), ["claude.unified.weekly"])
 
-        let strip = MenuBarContentBuilder.build(board: board, limit: .upToThree)
-        XCTAssertEqual(strip.items.map(\.value), ["15%"])
-        XCTAssertNil(strip.items[0].provider.badge)
+        let items = MenuBarContentBuilder.items(accounts: low.accounts, selected: ["claude@2.weekly"])
+        XCTAssertEqual(items.map(\.value), ["15%"])
+        XCTAssertNil(items.first?.provider.badge)
     }
 
     func testEachAccountStillSaysWhenItNeedsTheUser() {
@@ -141,7 +153,7 @@ final class UnifiedAccountsTests: QuietWindowTestCase {
         XCTAssertEqual(budget.members.map(\.line.data.used), [250, 0], "each account keeps its own spend in the list")
     }
 
-    func testPinAndHideReachEveryAccountsCopyEvenBeforeItsFirstReading() {
+    func testMenuBarSelectionAndHideReachEveryAccountsCopyEvenBeforeItsFirstReading() {
         let weekly = limit("Weekly", left: 40, resetsIn: day)
         let unified = family([("AM1", [("weekly", weekly)]), ("AM2", [("weekly", weekly)])], waiting: ["claude@2"])
         XCTAssertEqual(line("weekly", in: unified).members.map(\.provider.id), ["claude@1"])
@@ -149,16 +161,15 @@ final class UnifiedAccountsTests: QuietWindowTestCase {
     }
 
     func testALimitOnlyOneAccountReportsHeadsItsAccountListOneAccount() async throws {
-        NSApplication.shared.setValue(true, forKey: "accessibilityEnhancedUserInterface")
-        defer { NSApplication.shared.setValue(false, forKey: "accessibilityEnhancedUserInterface") }
+        useAccessibilityTree()
         let weekly = limit("Weekly", left: 40, resetsIn: day)
         let fable = limit("Fable", left: 80, resetsIn: day)
         let unified = family([("AM1", [("weekly", weekly), ("fable", fable)]), ("AM2", [("weekly", weekly)])])
-        func texts(in element: Any) -> [String] {
-            guard let node = element as? NSObject else { return [] }
-            let text = node.value(forKey: "accessibilityRole") as? String == NSAccessibility.Role.staticText.rawValue
-                ? (node.value(forKey: "accessibilityValue") as? String ?? node.value(forKey: "accessibilityLabel") as? String) : nil
-            return [text].compactMap { $0 } + (node.value(forKey: "accessibilityChildren") as? [Any] ?? []).flatMap(texts)
+        func texts(in view: NSView) -> [String] {
+            accessibilityNodes(in: view).compactMap { node in
+                node.value(forKey: "accessibilityRole") as? String == NSAccessibility.Role.staticText.rawValue
+                    ? (node.value(forKey: "accessibilityValue") as? String ?? node.value(forKey: "accessibilityLabel") as? String) : nil
+            }
         }
         for (key, heading) in [("fable", "1 Account"), ("weekly", "2 Accounts")] {
             let (window, host) = show(UnifiedLimitDetail(line: line(key, in: unified)))
@@ -169,17 +180,16 @@ final class UnifiedAccountsTests: QuietWindowTestCase {
     }
 
     func testEachAccountsResetsFollowThePreviousAccountsAsOneList() async throws {
-        NSApplication.shared.setValue(true, forKey: "accessibilityEnhancedUserInterface")
-        defer { NSApplication.shared.setValue(false, forKey: "accessibilityEnhancedUserInterface") }
-        func frames(in element: Any) -> [(text: String, frame: CGRect)] {
-            guard let node = element as? NSObject else { return [] }
-            let text = node.value(forKey: "accessibilityLabel") as? String ?? node.value(forKey: "accessibilityValue") as? String
-            let own = text.flatMap { text in (node.value(forKey: "accessibilityFrame") as? CGRect).map { (text, $0) } }
-            return [own].compactMap { $0 } + (node.value(forKey: "accessibilityChildren") as? [Any] ?? []).flatMap(frames)
+        useAccessibilityTree()
+        func frames(in view: NSView) -> [(text: String, frame: CGRect)] {
+            accessibilityNodes(in: view).compactMap { node in
+                let text = node.value(forKey: "accessibilityLabel") as? String ?? node.value(forKey: "accessibilityValue") as? String
+                return text.flatMap { text in (node.value(forKey: "accessibilityFrame") as? CGRect).map { (text, $0) } }
+            }
         }
         let resets = line("resets", in: robins)
         XCTAssertEqual(resets.members.map(\.provider.accountName), ["Personal", "AM1", "AM2"])
-        let (window, host) = show(UnifiedResetsDetail(line: resets, resetClaim: { _ in nil }, showsActions: false, onPinChange: { _ in }))
+        let (window, host) = show(UnifiedResetsDetail(line: resets, resetClaim: { _ in nil }, hover: HoverPopoverState()))
         defer { window.close() }
         try await waitUntil { frames(in: host).contains { $0.text == "AM2" } }
         let shown = frames(in: host)
@@ -232,8 +242,7 @@ final class UnifiedAccountsTests: QuietWindowTestCase {
     }
 
     func testTheBadgeShowsTheSharedPlanOrMultiple() {
-        let defaults = isolatedDefaults()
-        let dataStore = AppContainer.forTesting(accounts: AccountStore(defaults: defaults, vault: InMemoryCredentialVault()), defaults: defaults).dataStore
+        let dataStore = makeContainer().dataStore
         let unified = robins.accounts[0]
         func plans(_ plans: [String?]) -> String? {
             for (index, plan) in plans.enumerated() {

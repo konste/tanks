@@ -9,33 +9,35 @@ final class AccountStore {
 
     private(set) var accounts: [Account]
     private(set) var hubs: [CLIProxyHub]
-    private(set) var lastError: String?
     @ObservationIgnored var didChange: (() -> Void)?
-    /// The stored entries this build cannot decode, as JSON values. Saving writes them back after the
-    /// accounts, so a build that reads them still finds them.
-    @ObservationIgnored private var unreadableEntries: [Any]
+    @ObservationIgnored private var hiddenEntries: [Any]
     private let defaults: UserDefaults
     let credentialVault: any CredentialVault
     let hubKeys: any HubKeyVault
     @ObservationIgnored private let makeID: () -> UUID
+    private let removeProfile: (UUID) throws -> Void
 
     init(
         defaults: UserDefaults = .standard,
         vault: any CredentialVault = KeychainCredentialVault(),
         hubKeys: any HubKeyVault = KeychainHubKeyVault(),
+        removeProfile: @escaping (UUID) throws -> Void = { try AntigravityCLI().remove(profile: $0) },
         makeID: @escaping () -> UUID = { UUID() }
     ) {
         self.defaults = defaults
         credentialVault = vault
         self.hubKeys = hubKeys
         self.makeID = makeID
+        self.removeProfile = removeProfile
         let stored = Self.load(from: defaults)
         accounts = stored.accounts.map { account in
             var named = account
-            named.label = Self.name(account.label, for: account.kind)
+            if account.kind.formerName == nil || account.label.trimmed.isEmpty {
+                named.label = Self.name(account.label, for: account.kind)
+            }
             return named
         }
-        unreadableEntries = stored.unreadableEntries
+        hiddenEntries = stored.hiddenEntries
         hubs = defaults.data(forKey: Self.hubsStorageKey).flatMap { data in
             do {
                 return try JSONDecoder().decode([CLIProxyHub].self, from: data)
@@ -54,42 +56,59 @@ final class AccountStore {
     /// The dashboard leaves out a name that only repeats the provider's, so a blank name or the provider's
     /// own becomes the provider's default account name.
     static func name(_ label: String, for kind: ProviderKind) -> String {
-        let name = label.trimmingCharacters(in: .whitespacesAndNewlines)
+        let name = label.trimmed
         return name.isEmpty || name.caseInsensitiveCompare(kind.displayName) == .orderedSame ? kind.defaultAccountName : name
     }
 
-    static func load(from defaults: UserDefaults) -> (accounts: [Account], unreadableEntries: [Any]) {
+    static func load(from defaults: UserDefaults) -> (accounts: [Account], hiddenEntries: [Any]) {
         guard let data = defaults.data(forKey: storageKey) else { return ([], []) }
         guard let entries = (try? JSONSerialization.jsonObject(with: data)) as? [Any] else {
             AppLog.error(LogTag.auth("accounts"), "cannot read the stored account list, which is not a JSON array")
             return ([], [])
         }
         var accounts: [Account] = []
-        var unreadableEntries: [Any] = []
+        var hiddenEntries: [Any] = []
         for (index, entry) in entries.enumerated() {
             do {
                 let entryData = try JSONSerialization.data(withJSONObject: entry, options: .fragmentsAllowed)
-                accounts.append(try JSONDecoder().decode(Account.self, from: entryData))
+                var account = try JSONDecoder().decode(Account.self, from: entryData)
+                if account.kind != .antigravity { account.antigravityProfile = nil }
+                if account.kind == .antigravity, account.hub != nil {
+                    hiddenEntries.append(entry)
+                } else {
+                    accounts.append(account)
+                }
             } catch {
                 AppLog.error(LogTag.auth("accounts"), "cannot read stored account entry \(index), keeping it unchanged: \(error)")
-                unreadableEntries.append(entry)
+                hiddenEntries.append(entry)
             }
         }
-        return (accounts.sorted { $0.addedAt < $1.addedAt }, unreadableEntries)
+        let profiles = accounts.compactMap { $0.antigravityProfile?.id }
+        let counts = Dictionary(profiles.map { ($0, 1) }, uniquingKeysWith: +)
+        for index in accounts.indices {
+            guard let id = accounts[index].antigravityProfile?.id, counts[id] != 1 else { continue }
+            AppLog.error(LogTag.auth("antigravity"), "shared profile for \(accounts[index].cardID), please sign in again")
+            accounts[index].antigravityProfile = nil
+        }
+        return (accounts.sorted { $0.addedAt < $1.addedAt }, hiddenEntries)
     }
 
     @discardableResult
-    func add(kind: ProviderKind, label: String, organization: String? = nil, domain: String? = nil, credential: AccountCredential) -> Account {
-        let account = newAccount(kind: kind, label: label, organization: organization, domain: domain)
-        do {
-            try credentialVault.save(credential, for: account.id)
-            accounts.append(account)
-            persist()
-            didChange?()
-        } catch {
-            lastError = error.localizedDescription
-            AppLog.error(LogTag.auth("accounts"), "could not save account: \(error.logDescription)")
+    func add(kind: ProviderKind, label: String, organization: String? = nil, domain: String? = nil, credential: AccountCredential) throws -> Account {
+        var account = newAccount(kind: kind, label: label, organization: organization, domain: domain)
+        if case .antigravity(let profile) = credential {
+            account.antigravityProfile = profile
+        } else {
+            do {
+                try credentialVault.save(credential, for: account.id)
+            } catch {
+                AppLog.error(LogTag.auth("accounts"), "could not save account: \(error.logDescription)")
+                throw error
+            }
         }
+        accounts.append(account)
+        persist()
+        didChange?()
         return account
     }
 
@@ -100,30 +119,62 @@ final class AccountStore {
         didChange?()
     }
 
-    func remove(_ id: UUID) {
+    func remove(_ id: UUID) throws {
         guard let accountIndex = accounts.firstIndex(where: { $0.id == id }) else { return }
         do {
-            try credentialVault.delete(id)
-            accounts.remove(at: accountIndex)
-            persist()
-            didChange?()
+            try removeSignIn(for: accounts[accountIndex])
         } catch {
-            lastError = error.localizedDescription
             AppLog.error(LogTag.auth("accounts"), "could not remove account credential: \(error.logDescription)")
+            throw error
         }
+        accounts.remove(at: accountIndex)
+        persist()
+        didChange?()
     }
 
     /// Writes on the main actor, as `add` and `remove` do, so a removal can never fall between the
     /// check that the account is still added and the write. It saves rather than updates: a pasted key
     /// is the whole credential, so it also restores an account whose Keychain item has gone missing.
     func replaceCredential(_ credential: AccountCredential, for id: UUID) throws {
-        guard let account = accounts.first(where: { $0.id == id }) else { return }
+        guard let index = accounts.firstIndex(where: { $0.id == id }) else { return }
+        let account = accounts[index]
         try checkForDuplicate(credential, kind: account.kind, organization: account.organization, excluding: id)
-        try credentialVault.save(credential, for: id)
+        if case .antigravity(let profile) = credential {
+            if account.antigravityProfile?.id != profile.id { try removeSignIn(for: account) }
+            accounts[index].antigravityProfile = profile
+            persist()
+            didChange?()
+        } else {
+            try credentialVault.save(credential, for: id)
+        }
+    }
+
+    private func removeSignIn(for account: Account) throws {
+        if let profile = account.antigravityProfile {
+            try removeProfile(profile.id)
+        } else {
+            try credentialVault.delete(account.id)
+        }
+    }
+
+    func finishSignIn(_ credential: AccountCredential, cli: AntigravityCLI?) {
+        guard case .antigravity(let profile) = credential else { return }
+        do {
+            if accounts.contains(where: { $0.antigravityProfile?.id == profile.id }) {
+                try cli?.accept(profile.id)
+            } else {
+                try removeProfile(profile.id)
+            }
+        } catch {
+            AppLog.error(LogTag.auth("antigravity"), "could not finish sign-in")
+        }
     }
 
     func credential(for id: UUID) throws -> AccountCredential? {
-        try credentialVault.load(id)
+        if let account = accounts.first(where: { $0.id == id }), account.kind == .antigravity {
+            return account.antigravityProfile.map(AccountCredential.antigravity)
+        }
+        return try credentialVault.load(id)
     }
 
     /// Matches a direct sign-in by organization or credential identity. A missing Keychain item
@@ -137,7 +188,7 @@ final class AccountStore {
                 guard account.organization == nil else { continue }
                 guard let identity else { return }
                 do {
-                    guard try credentialVault.load(account.id)?.identity == identity else { continue }
+                    guard try self.credential(for: account.id)?.identity == identity else { continue }
                 } catch {
                     AppLog.error(.auth, "\(account.cardID) could not check its Keychain item for a duplicate sign-in: \(error.logDescription)")
                     throw ProviderError.unavailable("OpenUsage couldn't check the saved sign-in for \(account.kind.accountNameResource(account.label)). Check Keychain access and try again.")
@@ -169,19 +220,19 @@ final class AccountStore {
 
     /// Removes a hub together with every account mirrored from it, including those this build cannot
     /// read, and its management key.
-    func removeHub(_ hubID: UUID) {
+    func removeHub(_ hubID: UUID) throws {
         let isOnHub = { (entry: Any) in ((entry as? [String: Any])?["hub"] as? [String: Any])?["hubID"] as? String == hubID.uuidString }
-        let hidden = unreadableEntries.filter(isOnHub).compactMap { (($0 as? [String: Any])?["id"] as? String).flatMap(UUID.init) }
+        let hidden = hiddenEntries.filter(isOnHub).compactMap { (($0 as? [String: Any])?["id"] as? String).flatMap(UUID.init) }
         let mirrored = Set(accounts(onHub: hubID).map(\.id) + hidden)
         do {
             for id in mirrored { try credentialVault.delete(id) }
             try hubKeys.delete(hubID)
         } catch {
-            lastError = error.localizedDescription
-            return AppLog.error(LogTag.auth("cliproxy"), "could not remove a hub's credentials: \(error.logDescription)")
+            AppLog.error(LogTag.auth("cliproxy"), "could not remove a hub's credentials: \(error.logDescription)")
+            throw error
         }
         accounts.removeAll { mirrored.contains($0.id) }
-        unreadableEntries.removeAll(where: isOnHub)
+        hiddenEntries.removeAll(where: isOnHub)
         hubs.removeAll { $0.id == hubID }
         persistHubs()
         persist()
@@ -256,7 +307,7 @@ final class AccountStore {
 
     private func persist() {
         guard let known = try? JSONSerialization.jsonObject(with: JSONEncoder().encode(accounts)) as? [Any],
-              let list = try? JSONSerialization.data(withJSONObject: known + unreadableEntries) else {
+              let list = try? JSONSerialization.data(withJSONObject: known + hiddenEntries) else {
             return AppLog.error(LogTag.auth("accounts"), "could not encode the account list")
         }
         defaults.set(list, forKey: Self.storageKey)

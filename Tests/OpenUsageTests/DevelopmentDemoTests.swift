@@ -15,6 +15,18 @@ final class DevelopmentDemoTests: XCTestCase {
         XCTAssertNotEqual(other, first, "another seed must draw other data")
     }
 
+    func testAntigravityDemoUsesTheReportedWindows() throws {
+        let account = Account(kind: .antigravity, label: "Demo")
+        var random = DemoRandom(seed: 1)
+        let sample = try XCTUnwrap(DemoFactory.snapshots(for: [account], now: now, using: &random)[account.id])
+        for metric in AntigravityMetric.all {
+            guard case .progress(_, _, _, _, _, let period) = sample.line(label: metric.label) else {
+                return XCTFail("Missing \(metric.label)")
+            }
+            XCTAssertEqual(period, metric.window.periodMs, metric.label)
+        }
+    }
+
     func testSampleResetsShowEveryKind() async throws {
         let fable = "Refills your Fable limit now and gives back what Fable used of your weekly limit. This can't be undone."
         let weekly = "Refills your weekly and Fable limits now. This can't be undone."
@@ -56,7 +68,7 @@ final class DevelopmentDemoTests: XCTestCase {
                           "seed \(seed) resets outside the next hour to the next week")
 
             let board = container.dataStore.priorityBoard(in: container.layout.displayGroups, now: now)
-            let reasons = (board.attention + board.usedUp + board.useItOrLoseIt).map(\.reason)
+            let reasons = (board.attention + board.usedUp + board.useItOrLoseIt).compactMap(\.reason)
             let shows = { (match: (PriorityItem.Reason) -> Bool) in reasons.contains(where: match) }
             XCTAssertTrue(shows { if case .low(.warning, _, _) = $0 { true } else { false } }, "seed \(seed) has no warning")
             XCTAssertTrue(shows { if case .low(.critical, _, _) = $0 { true } else { false } }, "seed \(seed) has no critical")
@@ -120,14 +132,14 @@ final class DevelopmentDemoTests: XCTestCase {
         XCTAssertEqual(container.layout.provider(id: saved.cardID)?.accountName, "Sample Rename")
         XCTAssertEqual(shown(in: container).first { $0.name == "Sample Rename" }?.rows, before.rows)
 
-        container.accounts.remove(saved.id)
+        try container.accounts.remove(saved.id)
         XCTAssertNil(container.layout.provider(id: saved.cardID))
         XCTAssertNil(store.snapshots[saved.cardID])
     }
 
     func testAnAccountAddedInTheDemoGetsASampleReading() async throws {
         let container = await makeContainer(seed: 13)
-        let added = container.accounts.add(kind: .openrouter, label: "Added Later", credential: .apiKey("sample"))
+        let added = try container.accounts.add(kind: .openrouter, label: "Added Later", credential: .apiKey("sample"))
 
         let outcome = await container.dataStore.refresh(providerID: added.cardID, force: true)
 

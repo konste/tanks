@@ -12,6 +12,7 @@ enum ProviderKind: String, Codable, CaseIterable, Sendable {
     case codex
     case cursor
     case amp
+    case antigravity
     case copilot
     case devin
     case grok
@@ -21,12 +22,15 @@ enum ProviderKind: String, Codable, CaseIterable, Sendable {
     case openrouter
     case zai
 
+    var refreshesAutomatically: Bool { self != .antigravity }
+
     var displayName: String {
         switch self {
         case .claude: "Claude"
         case .codex: "ChatGPT"
-        case .cursor: "Cursor"
+        case .cursor: "Grok Build"
         case .amp: "Amp"
+        case .antigravity: "Antigravity"
         case .copilot: "Copilot"
         case .devin: "Devin"
         case .grok: "Grok"
@@ -38,6 +42,14 @@ enum ProviderKind: String, Codable, CaseIterable, Sendable {
         }
     }
 
+    /// The name 0.8.x showed, which a saved account name can still carry.
+    var formerName: String? {
+        switch self {
+        case .cursor: "Cursor"
+        default: nil
+        }
+    }
+
     /// Stored in English; `accountName(_:)` shows it in the app's language.
     var defaultAccountName: String { "\(displayName) Account" }
 
@@ -45,9 +57,10 @@ enum ProviderKind: String, Codable, CaseIterable, Sendable {
         String(localized: accountNameResource(label))
     }
 
-    /// For a message that also goes to the log, which then names the account in English.
+    /// For a message that also goes to the log, which then names the account in English. A default name saved
+    /// under the provider's former name reads as the current one.
     func accountNameResource(_ label: String) -> LocalizedStringResource {
-        label == defaultAccountName ? "\(displayName) Account" : "\(label)"
+        label == defaultAccountName || label == formerName.map { "\($0) Account" } ? "\(displayName) Account" : "\(label)"
     }
 
     var links: [ProviderLink] {
@@ -59,6 +72,7 @@ enum ProviderKind: String, Codable, CaseIterable, Sendable {
         case .cursor: [.init(label: "Status Page", url: URL(string: "https://status.cursor.com/")!),
                        .init(label: "Usage Dashboard", url: URL(string: "https://www.cursor.com/dashboard")!)]
         case .amp: [.init(label: "Usage Dashboard", url: URL(string: "https://ampcode.com/settings")!)]
+        case .antigravity: []
         case .copilot: [.init(label: "Status Page", url: URL(string: "https://www.githubstatus.com/")!),
                         .init(label: "Usage Dashboard", url: URL(string: "https://github.com/settings/billing")!)]
         case .devin: [.init(label: "Usage Dashboard", url: URL(string: "https://app.devin.ai/settings/plans")!)]
@@ -78,9 +92,10 @@ enum ProviderKind: String, Codable, CaseIterable, Sendable {
 
     var authMethods: [ProviderAuthMethod] {
         switch self {
-        case .claude, .codex, .cursor, .amp, .devin, .grok, .muse, .opencodeGo: [.oauth]
+        case .claude, .codex, .cursor, .amp, .antigravity, .devin, .grok, .muse: [.oauth]
         case .copilot: [.oauth, .organizationToken]
         case .ollama: [.apiKey(keyPage: URL(string: "https://ollama.com/settings/keys")!)]
+        case .opencodeGo: [.oauth, .apiKey(keyPage: URL(string: "https://opencode.ai/console")!)]
         case .openrouter: [.apiKey(keyPage: URL(string: "https://openrouter.ai/settings/management-keys")!)]
         case .zai: [.apiKey(keyPage: URL(string: "https://z.ai/manage-apikey/apikey-list")!)]
         }
@@ -100,8 +115,10 @@ struct Account: Codable, Identifiable, Hashable, Sendable {
     /// An account mirrored from a CLIProxyAPI hub carries where its login lives there; every other
     /// account has none.
     var hub: HubLink?
+    var antigravityProfile: AntigravityProfile?
     let addedAt: Date
 
+    /// Sign In Again always uses the Console for OpenCode, even when the saved credential is a Go key.
     var authMethod: ProviderAuthMethod {
         organization != nil ? .organizationToken : kind.authMethods[0]
     }
@@ -134,22 +151,34 @@ struct OAuthTokens: Codable, Sendable, Equatable {
 
     static let refreshMargin: TimeInterval = 5 * 60
 
-    func needsRefresh(at now: Date) -> Bool {
+    func needsRefresh(at now: Date, within margin: TimeInterval) -> Bool {
         guard refreshToken != nil, let expiresAt else { return false }
-        return expiresAt <= now.addingTimeInterval(Self.refreshMargin)
+        return expiresAt <= now.addingTimeInterval(margin)
     }
+}
+
+struct AntigravityProfile: Codable, Hashable, Sendable {
+    let id: UUID
+    let email: String?
 }
 
 enum AccountCredential: Codable, Sendable, Equatable {
     case oauth(OAuthTokens)
     case apiKey(String)
+    case antigravity(AntigravityProfile)
+
+    var signInIdentity: String? {
+        switch self {
+        case .oauth(let tokens): tokens.extras[OAuthTokens.identityKey]
+        case .antigravity(let profile): profile.email?.lowercased()
+        case .apiKey: nil
+        }
+    }
 
     var identity: String? {
-        switch self {
-        case .oauth(let tokens):
-            tokens.extras[OAuthTokens.identityKey]
-        case .apiKey(let key):
-            "key:" + SHA256.hash(data: Data(key.utf8)).map { String(format: "%02x", $0) }.joined()
+        if case .apiKey(let key) = self {
+            return "key:" + SHA256.hash(data: Data(key.utf8)).map { String(format: "%02x", $0) }.joined()
         }
+        return signInIdentity
     }
 }
