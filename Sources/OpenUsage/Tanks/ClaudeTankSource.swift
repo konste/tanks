@@ -102,7 +102,12 @@ struct ClaudeTankSource: TankSource {
 
     func fetch() async throws -> AccountReading {
         var reading = try await fetchUsage()
-        reading.resetCredits = await resetCredits()
+        // Reset grants restore the 5-hour and weekly bars, which the Enterprise plan does not have.
+        // The ask is the same usage endpoint on the same token, so it is skipped while switching is
+        // off (2026-12-17: the shared endpoint limit was exceeded).
+        if !TanksConfig.claudeSwitchingDisabled {
+            reading.resetCredits = await resetCredits()
+        }
         return reading
     }
 

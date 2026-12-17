@@ -49,7 +49,10 @@ struct TanksConfig: Sendable, Codable {
     var claudeAllowanceProbeStatePath = "~/.chief-data/run/allowance-state.json"
     /// Older than this (or the file marks itself stale), the probe's reading is skipped in favor of
     /// Tanks' own fetch — covers the probe's launchd job being unloaded or crashed outright.
-    var claudeAllowanceProbeMaxAge: TimeInterval = 10 * 60
+    /// 25 min since 2026-12-17: the probe now reads every 10 min (spend moves slowly, and the
+    /// endpoint answered 429 for an hour at the 3-min cadence), so a 10-min cutoff would send
+    /// Tanks to its own fetch on the same token at every tick boundary.
+    var claudeAllowanceProbeMaxAge: TimeInterval = 25 * 60
     /// `allowance_probe.py`'s own backoff state after a 429: `next_allowed_at` is when its next call
     /// is permitted. Tanks honors this for the active account too (2026-11-10, found by Chief) — a
     /// direct fetch here almost certainly hits the same 429 on the same shared live token, and for
