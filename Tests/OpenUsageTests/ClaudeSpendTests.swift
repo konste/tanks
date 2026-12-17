@@ -20,6 +20,18 @@ final class ClaudeSpendTests: XCTestCase {
         XCTAssertEqual(tank?.periodSeconds, 31 * 86400)
     }
 
+    /// Since 08:24 PST 2026-12-17 the response carries spend with no monthly limit.
+    func testSpendWithoutAMaximumIsAnUncappedDollarBar() {
+        let probe = ClaudeTankSource.probeSpend(["used_usd": 917.38, "limit_usd": NSNull()])
+        XCTAssertEqual(probe?.used, 917.38)
+        XCTAssertEqual(probe?.limit, 0)
+        let direct = ClaudeTankSource.tanks(from: [
+            "extra_usage": ["is_enabled": true, "monthly_limit": NSNull(), "used_credits": 91738.0],
+        ], now: now)
+        XCTAssertEqual(direct.map(\.key), ["month"])
+        XCTAssertEqual(direct.first?.limit, 0)
+    }
+
     func testEnterpriseResponseWithoutBarsMapsToTheSpendBar() {
         let tanks = ClaudeTankSource.tanks(from: [
             "extra_usage": ["is_enabled": true, "monthly_limit": 100000, "used_credits": 88591.0],

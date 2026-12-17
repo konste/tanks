@@ -247,9 +247,10 @@ struct ClaudeTankSource: TankSource {
     /// The probe's `spend` block as the month spend bar: dollars against the monthly maximum, its
     /// window the billing period the probe states (calendar month, Pacific).
     static func probeSpend(_ spend: [String: Any]) -> Tank? {
-        guard let used = ProviderParse.number(spend["used_usd"]),
-              let limit = ProviderParse.number(spend["limit_usd"]), limit > 0
-        else { return nil }
+        // `limit_usd` is null when the account has no monthly maximum (seen from 08:24 PST
+        // 2026-12-17): the bar is then dollars spent this month with no cap (limit 0).
+        guard let used = ProviderParse.number(spend["used_usd"]) else { return nil }
+        let limit = ProviderParse.number(spend["limit_usd"]).map { max($0, 0) } ?? 0
         let start = (spend["period_start"] as? String).flatMap(OpenUsageISO8601.date(from:))
         let end = (spend["period_end"] as? String).flatMap(OpenUsageISO8601.date(from:))
         return spendTank(used: used, limit: limit, start: start, end: end)
@@ -305,10 +306,10 @@ struct ClaudeTankSource: TankSource {
         if body["five_hour"] as? [String: Any] == nil, body["seven_day"] as? [String: Any] == nil,
            (body["limits"] as? [Any] ?? []).isEmpty,
            let extra = body["extra_usage"] as? [String: Any], extra["is_enabled"] as? Bool == true,
-           let usedCents = ProviderParse.number(extra["used_credits"]),
-           let limitCents = ProviderParse.number(extra["monthly_limit"]), limitCents > 0 {
+           let usedCents = ProviderParse.number(extra["used_credits"]) {
+            let limitCents = ProviderParse.number(extra["monthly_limit"]) ?? 0
             let month = calendarMonth(containing: now)
-            return [spendTank(used: usedCents / 100, limit: limitCents / 100, start: month?.start, end: month?.end)]
+            return [spendTank(used: usedCents / 100, limit: max(limitCents, 0) / 100, start: month?.start, end: month?.end)]
         }
         var tanks: [Tank] = []
         if let t = window(body["five_hour"], key: "5-hour", label: "5-hour", period: sessionSeconds) { tanks.append(t) }
