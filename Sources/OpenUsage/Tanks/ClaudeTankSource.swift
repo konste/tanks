@@ -181,7 +181,7 @@ struct ClaudeTankSource: TankSource {
         return AccountReading(
             account: account,
             plan: Self.formatPlan(subscriptionType: oauth.subscriptionType, rateLimitTier: oauth.rateLimitTier),
-            tanks: Self.tanks(from: body),
+            tanks: Self.tanks(from: body, now: now()),
             fetchedAt: now()
         )
     }
@@ -217,6 +217,10 @@ struct ClaudeTankSource: TankSource {
               now().timeIntervalSince(readAt) <= config.claudeAllowanceProbeMaxAge
         else { return nil }
 
+        // Enterprise plan (2026-12-17): the probe writes a `spend` block and empty bars.
+        if let spend = doc["spend"] as? [String: Any], let tank = Self.probeSpend(spend) {
+            return AccountReading(account: account, plan: "Enterprise", tanks: [tank], fetchedAt: readAt)
+        }
         var tanks: [Tank] = []
         if let t = Self.probeWindow(doc["five_hour"], key: "5-hour", label: "5-hour", period: Self.sessionSeconds) {
             tanks.append(t)
@@ -238,6 +242,38 @@ struct ClaudeTankSource: TankSource {
         }
         guard !tanks.isEmpty else { return nil }
         return AccountReading(account: account, plan: nil, tanks: tanks, fetchedAt: readAt)
+    }
+
+    /// The probe's `spend` block as the month spend bar: dollars against the monthly maximum, its
+    /// window the billing period the probe states (calendar month, Pacific).
+    static func probeSpend(_ spend: [String: Any]) -> Tank? {
+        guard let used = ProviderParse.number(spend["used_usd"]),
+              let limit = ProviderParse.number(spend["limit_usd"]), limit > 0
+        else { return nil }
+        let start = (spend["period_start"] as? String).flatMap(OpenUsageISO8601.date(from:))
+        let end = (spend["period_end"] as? String).flatMap(OpenUsageISO8601.date(from:))
+        return spendTank(used: used, limit: limit, start: start, end: end)
+    }
+
+    /// One bar, `spend`, in dollars against the monthly maximum. Not `isPaid`: on the Enterprise
+    /// plan this is the whole meter, and the window rules project it like any capped window.
+    static func spendTank(used: Double, limit: Double, start: Date?, end: Date?) -> Tank {
+        let period = zip2(start, end).map { $1.timeIntervalSince($0) } ?? 30 * 86400
+        return Tank(key: "month", label: "spend", used: used, limit: limit, format: .dollars,
+                    resetsAt: end, periodSeconds: period, startsAt: start)
+    }
+
+    /// The current calendar month in Pacific time, the period the probe assumes.
+    static func calendarMonth(containing date: Date) -> (start: Date, end: Date)? {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(identifier: "America/Los_Angeles") ?? .current
+        guard let start = cal.dateInterval(of: .month, for: date) else { return nil }
+        return (start.start, start.end)
+    }
+
+    private static func zip2(_ a: Date?, _ b: Date?) -> (Date, Date)? {
+        guard let a, let b else { return nil }
+        return (a, b)
     }
 
     private static func probeWindow(_ value: Any?, key: String, label: String, period: TimeInterval) -> Tank? {
@@ -264,7 +300,16 @@ struct ClaudeTankSource: TankSource {
     static let sessionSeconds: TimeInterval = 5 * 3600
     static let weekSeconds: TimeInterval = 7 * 86400
 
-    static func tanks(from body: [String: Any]) -> [Tank] {
+    static func tanks(from body: [String: Any], now: Date = Date()) -> [Tank] {
+        // Enterprise plan (2026-12-17): no five_hour or seven_day bars, only monthly spend.
+        if body["five_hour"] as? [String: Any] == nil, body["seven_day"] as? [String: Any] == nil,
+           (body["limits"] as? [Any] ?? []).isEmpty,
+           let extra = body["extra_usage"] as? [String: Any], extra["is_enabled"] as? Bool == true,
+           let usedCents = ProviderParse.number(extra["used_credits"]),
+           let limitCents = ProviderParse.number(extra["monthly_limit"]), limitCents > 0 {
+            let month = calendarMonth(containing: now)
+            return [spendTank(used: usedCents / 100, limit: limitCents / 100, start: month?.start, end: month?.end)]
+        }
         var tanks: [Tank] = []
         if let t = window(body["five_hour"], key: "5-hour", label: "5-hour", period: sessionSeconds) { tanks.append(t) }
         if let t = window(body["seven_day"], key: "week", label: "week", period: weekSeconds) { tanks.append(t) }

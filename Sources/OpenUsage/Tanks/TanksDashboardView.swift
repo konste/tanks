@@ -202,7 +202,7 @@ private struct AccountBlock: View {
                             .font(.system(size: 10.5 * S))
                             .foregroundStyle(palette.link)
                             .hoverTip("Tanks can't detect which Cursor account is signed in — tell it after switching by hand.", tapToggles: false)
-                    } else {
+                    } else if !(state.account.id.vendor == .claude && TanksConfig.claudeSwitchingDisabled) {
                         Button("switch") { container.performSwitch(to: state.account.id) }
                             .buttonStyle(.plain)
                             .font(.system(size: 10.5 * S))

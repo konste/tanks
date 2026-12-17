@@ -56,13 +56,16 @@ enum Advisor {
         return notifyLevels.first { shown >= $0 }
     }
 
-    static func advise(_ assessments: [AccountAssessment], now: Date = Date()) -> [Advice] {
+    /// `noSwitch`: vendors whose account switching is off (Claude on the Enterprise plan since
+    /// 2026-12-17). Their advice never names the other account or offers a switch.
+    static func advise(_ assessments: [AccountAssessment], noSwitch: Set<Vendor> = [], now: Date = Date()) -> [Advice] {
         var out: [Advice] = []
         for vendor in Vendor.allCases {
             let pair = assessments.filter { $0.account.id.vendor == vendor }
             guard let active = pair.first(where: \.isActive) else { continue }
-            let other = pair.first { !$0.isActive }
-            out += windowRules(active: active, other: other, now: now)
+            let switchingOff = noSwitch.contains(vendor)
+            let other = switchingOff ? nil : pair.first { !$0.isActive }
+            out += windowRules(active: active, other: other, switchingOff: switchingOff, now: now)
             out += creditsGuard(pair)
         }
         out += spareCapacity(assessments)
@@ -71,7 +74,8 @@ enum Advisor {
 
     /// Rules 1 and 2: the active account's window is projected to cross 100% before its reset and
     /// the other account's same window has headroom.
-    private static func windowRules(active: AccountAssessment, other: AccountAssessment?, now: Date) -> [Advice] {
+    private static func windowRules(active: AccountAssessment, other: AccountAssessment?, switchingOff: Bool = false,
+                                    now: Date) -> [Advice] {
         var out: [Advice] = []
         for projection in active.projections where !projection.tank.isPaid {
             let tank = projection.tank
@@ -106,7 +110,9 @@ enum Advisor {
             let when = projection.crossesAt == nil
                 ? "is at \(Fmt.percent(projection.fill))"
                 : "hits 100% at \(Fmt.clock(crossesAt))"
-            let base = "\(vendor(active)) / \(active.account.label) \(tank.label) \(when) — \(otherText)."
+            let base = switchingOff
+                ? "\(vendor(active)) / \(active.account.label) \(tank.label) \(when)."
+                : "\(vendor(active)) / \(active.account.label) \(tank.label) \(when) — \(otherText)."
             let detail = burnDetail(projection)
             let level = notifyLevel(projection.fill)
             let notifyKey = level.map { "window:\(active.account.id):\(tank.key):\($0):\(Fmt.windowStamp(tank))" }
@@ -129,7 +135,8 @@ enum Advisor {
                 out.append(Advice(
                     key: "runs-dry:\(active.account.id):\(tank.key):\(Fmt.windowStamp(tank))",
                     severity: urgent ? .alert : .warn, vendor: active.account.id.vendor,
-                    text: base + (other == nil ? "" : " No headroom on the other account."), detail: detail,
+                    text: base + (other == nil ? "" : " No headroom on the other account."),
+                    detail: detail,
                     notifies: level != nil, notifyKey: notifyKey
                 ))
             }
@@ -224,7 +231,9 @@ enum Advisor {
     /// Rule 4: a paid overflow at 80% of its monthly cap is red regardless of window state.
     private static func creditsGuard(_ pair: [AccountAssessment]) -> [Advice] {
         pair.flatMap { assessment in
-            assessment.projections.filter { ($0.tank.isPaid || $0.tank.format == .dollars) && $0.tank.limit > 0 && $0.fill >= creditsGuard }.map { p in
+            // Paid overflow only. Claude's Enterprise spend bar is dollars but not overflow: the
+            // window rules project it, and "past the cap every turn bills" is wrong for it (2026-12-17).
+            assessment.projections.filter { $0.tank.isPaid && $0.tank.limit > 0 && $0.fill >= creditsGuard }.map { p in
                 Advice(
                     key: "credits:\(assessment.account.id):\(p.tank.key):\(Fmt.windowStamp(p.tank))",
                     severity: .alert, vendor: assessment.account.id.vendor,
@@ -240,7 +249,8 @@ enum Advisor {
     /// on its own).
     private static func spareCapacity(_ assessments: [AccountAssessment]) -> [Advice] {
         assessments.compactMap { assessment in
-            let candidates = assessment.projections.filter { !$0.tank.isPaid && $0.tank.limit > 0 && $0.tank.periodSeconds ?? 0 >= 6 * 3600 }
+            // Money left unspent is not capacity going to waste, so a dollar meter never qualifies.
+            let candidates = assessment.projections.filter { !$0.tank.isPaid && $0.tank.format != .dollars && $0.tank.limit > 0 && $0.tank.periodSeconds ?? 0 >= 6 * 3600 }
             guard let longest = candidates.max(by: { ($0.tank.periodSeconds ?? 0) < ($1.tank.periodSeconds ?? 0) }),
                   let projectedFill = longest.projectedFill ?? (longest.ratePerHour == nil ? Optional(longest.fill) : nil),
                   1 - projectedFill > spareCapacity,

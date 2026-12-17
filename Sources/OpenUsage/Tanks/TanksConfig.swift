@@ -113,6 +113,15 @@ struct TanksConfig: Sendable, Codable {
         }
     }
 
+    /// Exists while Claude account switching is off (the Enterprise plan, 2026-12-17: billing by
+    /// monthly spend, no 5-hour or weekly limits). `acc` and `claude_account_switch` refuse while it
+    /// is there; Tanks then offers no Claude switch, neither as a button nor as advice.
+    static let claudeSwitchingDisabledPath = "~/.chief-data/run/state/acc_disabled"
+
+    static var claudeSwitchingDisabled: Bool {
+        FileManager.default.fileExists(atPath: claudeSwitchingDisabledPath.expandingTilde)
+    }
+
     func account(_ id: TankAccountID) -> TankAccount {
         let pair: AccountConfig
         switch id.vendor {

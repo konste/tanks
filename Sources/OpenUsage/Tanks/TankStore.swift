@@ -87,7 +87,7 @@ final class TankStore {
     }
 
     static func binding(among projections: [TankProjection]) -> TankProjection? {
-        let capped = projections.filter { !$0.tank.isPaid && $0.tank.format != .dollars }
+        let capped = projections.filter { !$0.tank.isPaid && !($0.tank.format == .dollars && $0.tank.limit <= 0) }
         let crossing = capped.compactMap { p in p.crossesAt.map { (p, $0) } }
         if let soonest = crossing.min(by: { $0.1 < $1.1 }) { return soonest.0 }
         return capped.max { ($0.projectedFill ?? $0.fill) < ($1.projectedFill ?? $1.fill) }
@@ -212,7 +212,7 @@ final class TankStore {
         let assessments = states.values.map {
             AccountAssessment(account: $0.account, isActive: $0.isActive, reading: $0.reading, projections: $0.projections)
         }
-        advice = Advisor.advise(assessments, now: now())
+        advice = Advisor.advise(assessments, noSwitch: TanksConfig.claudeSwitchingDisabled ? [.claude] : [], now: now())
         onAdvice?(visibleAdvice)
     }
 
