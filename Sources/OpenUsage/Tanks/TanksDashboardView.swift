@@ -214,6 +214,15 @@ private struct AccountBlock: View {
             .padding(.top, 6 * S)
             .padding(.bottom, 2 * S)
 
+            // When this account's gauges were last read (his ask 2026-12-17). A stale reading keeps
+            // its old time, so a gauge that stopped moving shows how old it is.
+            if let reading = state.reading, !state.projections.isEmpty {
+                Text("Updated \(Self.updatedText(reading.fetchedAt))")
+                    .font(.system(size: 9.5 * S))
+                    .foregroundStyle(palette.dim2)
+                    .padding(.bottom, 2 * S)
+            }
+
             if let reading = state.reading, case .signedOut(let reason) = reading.status {
                 Text(reason).font(.system(size: 10.5 * S)).foregroundStyle(palette.blue).lineLimit(2)
                     .padding(.vertical, 4 * S)
@@ -278,6 +287,14 @@ private struct AccountBlock: View {
         return credits.sortedItems.map { item in
             item.expiry.map { "\(item.title) · expires \(Fmt.dateTime($0))" } ?? item.title
         }.joined(separator: "\n")
+    }
+
+    /// `14:32` for a reading taken today, `Dec 16 14:32` for an older one.
+    static func updatedText(_ at: Date, now: Date = Date()) -> String {
+        guard Calendar.current.isDate(at, inSameDayAs: now) else { return Fmt.dateTime(at) }
+        let f = DateFormatter()
+        f.dateFormat = "HH:mm"
+        return f.string(from: at)
     }
 
     /// Design points for the label column: Cursor's pool names ("cursor models") need more than
