@@ -65,6 +65,9 @@ struct Tank: Sendable, Hashable, Codable {
     var isPaid: Bool = false
     /// A one-line qualifier under the bar (e.g. "of the 50% share").
     var note: String?
+    /// Pace stated by the source, in units per hour (the allowance probe's daily spend rate for
+    /// Claude, his ask 2026-12-17). When set, the projection uses it in place of its own samples.
+    var pacePerHour: Double?
 
     var fill: Double {
         guard limit > 0 else { return 0 }

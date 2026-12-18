@@ -20,6 +20,24 @@ final class ClaudeSpendTests: XCTestCase {
         XCTAssertEqual(tank?.periodSeconds, 31 * 86400)
     }
 
+    /// The probe's daily rate drives the projection, so the bar crosses the maximum when the probe
+    /// says it will, without waiting for Tanks' own samples.
+    func testProbePaceDrivesTheProjection() {
+        let start = Date(timeIntervalSince1970: 1_796_112_000)
+        let tank = ClaudeTankSource.probeSpend([
+            "used_usd": 279.1, "limit_usd": 5000.0, "daily_rate_usd": 366.58,
+            "period_start": OpenUsageISO8601.string(from: start),
+            "period_end": OpenUsageISO8601.string(from: start.addingTimeInterval(31 * 86400)),
+        ])
+        XCTAssertEqual(tank?.pacePerHour ?? 0, 366.58 / 24, accuracy: 0.001)
+        guard let tank else { return XCTFail("no tank") }
+        let now = start.addingTimeInterval(16 * 86400)
+        let p = TankProjection.make(tank: tank, ring: nil, isActiveAccount: true, now: now)
+        XCTAssertEqual(p.ratePerHour ?? 0, 366.58 / 24, accuracy: 0.001)
+        let expected = now.addingTimeInterval((5000 - 279.1) / (366.58 / 86400))
+        XCTAssertEqual(p.crossesAt?.timeIntervalSince1970 ?? 0, expected.timeIntervalSince1970, accuracy: 1)
+    }
+
     /// Since 08:24 PST 2026-12-17 the response carries spend with no monthly limit.
     func testSpendWithoutAMaximumIsAnUncappedDollarBar() {
         let probe = ClaudeTankSource.probeSpend(["used_usd": 917.38, "limit_usd": NSNull()])

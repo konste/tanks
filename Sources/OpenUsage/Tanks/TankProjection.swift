@@ -82,7 +82,7 @@ struct TankProjection: Sendable, Hashable {
     }
 
     static func make(tank: Tank, ring: SampleRing?, isActiveAccount: Bool, now: Date = Date()) -> TankProjection {
-        let slope = ring?.slopePerSecond
+        let slope = tank.pacePerHour.map { max(0, $0) / 3600 } ?? ring?.slopePerSecond
         var projected: Double?
         var crosses: Date?
         if let slope, let resetsAt = tank.resetsAt, resetsAt > now {

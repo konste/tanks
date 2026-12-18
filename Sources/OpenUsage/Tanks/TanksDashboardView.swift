@@ -357,7 +357,7 @@ private struct TankRow: View {
             // when current period starts/ends"), shortened step by step until it fits beside the
             // projection; the tooltip carries both endpoints in full.
             HStack {
-                Text(leftNote).foregroundStyle(leftColor).layoutPriority(1)
+                Text(leftNote).foregroundStyle(tank.format == .dollars ? palette.dim : leftColor).layoutPriority(1)
                 Spacer(minLength: 6 * S)
                 ViewThatFits(in: .horizontal) {
                     ForEach(rightNoteVariants, id: \.self) { Text($0) }
@@ -367,6 +367,17 @@ private struct TankRow: View {
             .font(.system(size: 10.5 * S)).foregroundStyle(palette.dim)
             .padding(.leading, (labelWidth + 8) * S)
             .lineLimit(1)
+            // A spend bar's pace goes on its own line (his ask 2026-12-17), so the line above
+            // keeps the monthly maximum.
+            if let pace = paceNote {
+                HStack {
+                    Text(pace).foregroundStyle(leftColor)
+                    Spacer(minLength: 0)
+                }
+                .font(.system(size: 10.5 * S))
+                .padding(.leading, (labelWidth + 8) * S)
+                .lineLimit(1)
+            }
         }
         .padding(.vertical, 1.5 * S)
         .hoverTip(creditsHelp)
@@ -393,6 +404,7 @@ private struct TankRow: View {
     private var leftNote: String {
         let tank = projection.tank
         if stale { return "stale" }
+        if tank.format == .dollars { return tank.limit > 0 ? "of \(Fmt.dollars(tank.limit))" : "no limit" }
         if let crosses = projection.crossesAt { return "100% at \(Fmt.clock(crosses))" }
         if let projected = projection.projectedAtReset {
             switch tank.format {
@@ -403,6 +415,17 @@ private struct TankRow: View {
         if tank.format == .dollars { return "of \(tank.limit > 0 ? Fmt.dollars(tank.limit) : "no limit")" }
         if let note = tank.note { return note }
         return projection.ratePerHour == nil && tank.used == 0 ? "idle" : ""
+    }
+
+    /// `$367/day · at max Dec 30 13:28`, or `$40/day → $1,200 at reset` when the pace stays under
+    /// the maximum. Dollar bars only; nil until there is a pace.
+    private var paceNote: String? {
+        let tank = projection.tank
+        guard !stale, tank.format == .dollars, let perHour = projection.ratePerHour else { return nil }
+        let rate = "\(Fmt.dollars(perHour * 24))/day"
+        if let crosses = projection.crossesAt { return "\(rate) · at max \(Fmt.clock(crosses))" }
+        if let projected = projection.projectedAtReset { return "\(rate) → \(Fmt.dollars(projected)) at reset" }
+        return rate
     }
 
     private var leftColor: Color {

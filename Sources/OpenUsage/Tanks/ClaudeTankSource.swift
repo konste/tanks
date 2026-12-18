@@ -258,7 +258,9 @@ struct ClaudeTankSource: TankSource {
         let limit = ProviderParse.number(spend["limit_usd"]).map { max($0, 0) } ?? 0
         let start = (spend["period_start"] as? String).flatMap(OpenUsageISO8601.date(from:))
         let end = (spend["period_end"] as? String).flatMap(OpenUsageISO8601.date(from:))
-        return spendTank(used: used, limit: limit, start: start, end: end)
+        var tank = spendTank(used: used, limit: limit, start: start, end: end)
+        tank.pacePerHour = ProviderParse.number(spend["daily_rate_usd"]).map { $0 / 24 }
+        return tank
     }
 
     /// One bar, `spend`, in dollars against the monthly maximum. Not `isPaid`: on the Enterprise
