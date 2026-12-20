@@ -258,12 +258,19 @@ struct BarChart: View {
                 let b = bars[i]
                 ZStack(alignment: .bottom) {
                     Rectangle().fill(Color.clear)
-                    if let g = b.ghost, g > b.value {
-                        Rectangle().fill(color.opacity(0.2)).frame(height: height * g / top)
+                    VStack(spacing: 1 * S) {
+                        // The projected rest of the day, stacked on the spent part with a gap and a
+                        // dashed outline (his ask 2026-12-19: a 20% wash behind the bar was too faint).
+                        if let g = b.ghost, g > b.value {
+                            Rectangle()
+                                .fill(color.opacity(0.4))
+                                .overlay(Rectangle().strokeBorder(color, lineWidth: 1 * S))
+                                .frame(height: max(3 * S, height * (g - b.value) / top))
+                        }
+                        Rectangle()
+                            .fill(color.opacity(b.opacity))
+                            .frame(height: max(b.value > 0 ? 1 * S : 0, height * b.value / top))
                     }
-                    Rectangle()
-                        .fill(color.opacity(b.opacity))
-                        .frame(height: max(b.value > 0 ? 1 * S : 0, height * b.value / top))
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .contentShape(Rectangle())
