@@ -196,15 +196,21 @@ private struct SpendChartsContent: View {
         let past = days.filter { $0.source != "partial" }
         let avg = past.isEmpty ? 0 : past.map(\.usd).reduce(0, +) / Double(past.count)
         let peak = past.max { $0.usd < $1.usd }
+        // One shade for every day (his question 2026-12-19: a brighter metered bar read as a
+        // highlight). Today adds a faint cap up to the projected day total.
+        let projected = series.today.projectedDayUsd
         let bars = days.map { d in
-            BarChart.Bar(value: d.usd, opacity: d.source == "meter" ? 1 : 0.55,
-                         tip: "\(Self.dayLabel(d.date)): \(Fmt.dollars(d.usd))\(d.source == "estimate" ? " (estimated)" : d.source == "partial" ? " so far" : "")")
+            d.source == "partial"
+                ? BarChart.Bar(value: d.usd, opacity: 1, ghost: max(projected, d.usd),
+                               tip: "\(Self.dayLabel(d.date)): \(Fmt.dollars(d.usd)) so far, about \(Fmt.dollars(projected)) by midnight")
+                : BarChart.Bar(value: d.usd, opacity: 1,
+                               tip: "\(Self.dayLabel(d.date)): \(Fmt.dollars(d.usd))\(d.source == "estimate" ? " (estimated)" : "")")
         }
         return VStack(spacing: 1 * S) {
             BarChart(bars: bars, color: palette.claude, line: perDay, lineColor: palette.amber, height: 34 * S)
             HStack(spacing: 0) {
                 Text("\(days.count) days").foregroundStyle(palette.dim2)
-                    .hoverTip("Solid bars are metered dollars (since Dec 18). Lighter bars are estimates from this Mac's transcripts at list price, scaled to the meter; days before Dec 17 ran on the Team plan and were not billed in dollars.", tapToggles: false)
+                    .hoverTip("Dec 18 onward is metered dollars. Earlier days are estimates from this Mac's transcripts at list price, scaled to the meter; days before Dec 17 ran on the Team plan and were not billed in dollars. The faint cap on today reaches the projected total by midnight.", tapToggles: false)
                 Spacer(minLength: 4 * S)
                 Text("avg \(Fmt.dollars(avg))/day").foregroundStyle(palette.dim)
                 if let peak {
@@ -234,6 +240,8 @@ struct BarChart: View {
     struct Bar {
         var value: Double
         var opacity: Double
+        /// Drawn faintly behind the bar up to this value (today's projected total).
+        var ghost: Double? = nil
         var tip: String
     }
 
@@ -244,12 +252,15 @@ struct BarChart: View {
     var height: CGFloat
 
     var body: some View {
-        let top = max(bars.map(\.value).max() ?? 0, line ?? 0, 0.01) * 1.08
+        let top = max(bars.map { max($0.value, $0.ghost ?? 0) }.max() ?? 0, line ?? 0, 0.01) * 1.08
         HStack(alignment: .bottom, spacing: 1 * S) {
             ForEach(bars.indices, id: \.self) { i in
                 let b = bars[i]
                 ZStack(alignment: .bottom) {
                     Rectangle().fill(Color.clear)
+                    if let g = b.ghost, g > b.value {
+                        Rectangle().fill(color.opacity(0.2)).frame(height: height * g / top)
+                    }
                     Rectangle()
                         .fill(color.opacity(b.opacity))
                         .frame(height: max(b.value > 0 ? 1 * S : 0, height * b.value / top))
