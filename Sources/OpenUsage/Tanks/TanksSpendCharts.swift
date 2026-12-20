@@ -98,17 +98,16 @@ private struct SpendChartsContent: View {
                 Text("  last hour ").foregroundStyle(palette.dim)
                 Text(Fmt.dollars(t.lastHourUsd)).fontWeight(.semibold)
                 Spacer(minLength: 4 * S)
-                Text("day ≈ ").foregroundStyle(palette.dim)
-                Text(Fmt.dollars(t.projectedDayUsd)).fontWeight(.semibold)
-                    .foregroundStyle(perDay.map { t.projectedDayUsd > $0 ? palette.amber : palette.fg } ?? palette.fg)
             }
             .font(.system(size: 11 * S))
-            .hoverTip("Spent since midnight PST, spent in the last 60 minutes, and today's total if the rest of the day runs at the last 7 days' average for each hour.\(staleNote)", tapToggles: false)
+            // No forecast for the rest of the day (his ruling 2026-12-19: the load is very uneven,
+            // so draw only what is known).
+            .hoverTip("Spent since midnight PST and in the last 60 minutes.\(staleNote)", tapToggles: false)
 
             todayChart(t, perDay: perDay)
 
             if let b = series.budget {
-                let over = t.projectedDayUsd > b.perDayUsd
+                let over = t.spentUsd > b.perDayUsd
                 Text("month max allows \(Fmt.dollars(b.perDayUsd))/day for \(Int(b.daysLeft.rounded())) days")
                     .font(.system(size: 10 * S))
                     .foregroundStyle(over ? palette.amber : palette.green)
@@ -173,10 +172,9 @@ private struct SpendChartsContent: View {
             bars.append(.init(value: v, opacity: est ? 0.55 : 1,
                               tip: "\(range): \(Fmt.dollars(v))\(last ? " (last hour)" : "")\(est ? " (estimated)" : "")"))
         }
-        let base = t.hours.count
-        for (i, v) in t.projectedHours.enumerated() {
-            let range = t.projectedLabels.indices.contains(i) ? t.projectedLabels[i] : Self.hourLabel(base + i)
-            bars.append(.init(value: v, opacity: 0.2, tip: "\(range): about \(Fmt.dollars(v)) expected"))
+        // Empty slots for the hours still to come keep the 0-24 h axis in place.
+        for _ in 0..<max(0, 24 - bars.count) {
+            bars.append(.init(value: 0, opacity: 0, tip: "not yet"))
         }
         return VStack(spacing: 1 * S) {
             BarChart(bars: bars, color: palette.claude, line: perDay.map { $0 / 24 }, lineColor: palette.amber,
@@ -197,20 +195,16 @@ private struct SpendChartsContent: View {
         let avg = past.isEmpty ? 0 : past.map(\.usd).reduce(0, +) / Double(past.count)
         let peak = past.max { $0.usd < $1.usd }
         // One shade for every day (his question 2026-12-19: a brighter metered bar read as a
-        // highlight). Today adds a faint cap up to the projected day total.
-        let projected = series.today.projectedDayUsd
+        // highlight). Today is spend so far, with no forecast drawn (his ruling 2026-12-19).
         let bars = days.map { d in
-            d.source == "partial"
-                ? BarChart.Bar(value: d.usd, opacity: 1, ghost: max(projected, d.usd),
-                               tip: "\(Self.dayLabel(d.date)): \(Fmt.dollars(d.usd)) so far, about \(Fmt.dollars(projected)) by midnight")
-                : BarChart.Bar(value: d.usd, opacity: 1,
-                               tip: "\(Self.dayLabel(d.date)): \(Fmt.dollars(d.usd))\(d.source == "estimate" ? " (estimated)" : "")")
+            BarChart.Bar(value: d.usd, opacity: 1,
+                         tip: "\(Self.dayLabel(d.date)): \(Fmt.dollars(d.usd))\(d.source == "estimate" ? " (estimated)" : d.source == "partial" ? " so far" : "")")
         }
         return VStack(spacing: 1 * S) {
             BarChart(bars: bars, color: palette.claude, line: perDay, lineColor: palette.amber, height: 34 * S)
             HStack(spacing: 0) {
                 Text("\(days.count) days").foregroundStyle(palette.dim2)
-                    .hoverTip("Dec 18 onward is metered dollars. Earlier days are estimates from this Mac's transcripts at list price, scaled to the meter; days before Dec 17 ran on the Team plan and were not billed in dollars. The faint cap on today reaches the projected total by midnight.", tapToggles: false)
+                    .hoverTip("Dec 18 onward is metered dollars. Earlier days are estimates from this Mac's transcripts at list price, scaled to the meter; days before Dec 17 ran on the Team plan and were not billed in dollars.", tapToggles: false)
                 Spacer(minLength: 4 * S)
                 Text("avg \(Fmt.dollars(avg))/day").foregroundStyle(palette.dim)
                 if let peak {
