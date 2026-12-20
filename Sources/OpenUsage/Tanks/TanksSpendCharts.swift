@@ -15,6 +15,16 @@ struct SpendSeries: Decodable, Sendable {
         var hours: [Double]
         var hourSources: [String]
         var projectedHours: [Double]
+        var hourLabelsRaw: [String]?
+        var projectedLabelsRaw: [String]?
+        var hourLabels: [String] { hourLabelsRaw ?? [] }
+        var projectedLabels: [String] { projectedLabelsRaw ?? [] }
+
+        enum CodingKeys: String, CodingKey {
+            case spentUsd, lastHourUsd, projectedDayUsd, hours, hourSources, projectedHours, modelsUsd
+            case hourLabelsRaw = "hourLabels"
+            case projectedLabelsRaw = "projectedLabels"
+        }
         var modelsUsd: [String: Double]
     }
 
@@ -118,15 +128,19 @@ private struct SpendChartsContent: View {
 
     private func todayChart(_ t: SpendSeries.Today, perDay: Double?) -> some View {
         var bars: [BarChart.Bar] = []
+        // Rolling 60-minute bins ending at the latest meter reading, so the last solid bar is the
+        // headline's "last hour" (his catch 2026-12-19); the first bin, from midnight, is short.
         for (h, v) in t.hours.enumerated() {
-            let current = h == t.hours.count - 1
             let est = (t.hourSources.indices.contains(h) ? t.hourSources[h] : "meter") == "estimate"
-            bars.append(.init(value: v, opacity: current || est ? 0.55 : 1,
-                              tip: "\(Self.hourLabel(h)): \(Fmt.dollars(v))\(current ? " so far" : "")\(est && !current ? " (estimated)" : "")"))
+            let range = t.hourLabels.indices.contains(h) ? t.hourLabels[h] : Self.hourLabel(h)
+            let last = h == t.hours.count - 1
+            bars.append(.init(value: v, opacity: est ? 0.55 : 1,
+                              tip: "\(range): \(Fmt.dollars(v))\(last ? " (last hour)" : "")\(est ? " (estimated)" : "")"))
         }
         let base = t.hours.count
         for (i, v) in t.projectedHours.enumerated() {
-            bars.append(.init(value: v, opacity: 0.2, tip: "\(Self.hourLabel(base + i)): about \(Fmt.dollars(v)) expected"))
+            let range = t.projectedLabels.indices.contains(i) ? t.projectedLabels[i] : Self.hourLabel(base + i)
+            bars.append(.init(value: v, opacity: 0.2, tip: "\(range): about \(Fmt.dollars(v)) expected"))
         }
         return VStack(spacing: 1 * S) {
             BarChart(bars: bars, color: palette.claude, line: perDay.map { $0 / 24 }, lineColor: palette.amber,
