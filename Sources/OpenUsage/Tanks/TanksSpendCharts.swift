@@ -15,6 +15,14 @@ struct SpendSeries: Decodable, Sendable {
         var hours: [Double]
         var hourSources: [String]
         var projectedHours: [Double]
+        struct Thread: Decodable, Sendable {
+            var title: String
+            var todayUsd: Double
+            var lastHourUsd: Double
+        }
+
+        var threadsRaw: [Thread]?
+        var threads: [Thread] { threadsRaw ?? [] }
         var hourLabelsRaw: [String]?
         var projectedLabelsRaw: [String]?
         var hourLabels: [String] { hourLabelsRaw ?? [] }
@@ -24,6 +32,7 @@ struct SpendSeries: Decodable, Sendable {
             case spentUsd, lastHourUsd, projectedDayUsd, hours, hourSources, projectedHours, modelsUsd
             case hourLabelsRaw = "hourLabels"
             case projectedLabelsRaw = "projectedLabels"
+            case threadsRaw = "threads"
         }
         var modelsUsd: [String: Double]
     }
@@ -116,6 +125,33 @@ private struct SpendChartsContent: View {
                     .lineLimit(1)
                     .hoverTip("Today's spend by model, estimated from this Mac's transcripts at list price and scaled to the meter.", tapToggles: false)
             }
+
+            // Which threads the money goes to (his yes 2026-12-19). Subagents count against their
+            // parent thread.
+            if !t.threads.isEmpty {
+                VStack(alignment: .leading, spacing: 1 * S) {
+                    HStack(spacing: 0) {
+                        Text("thread")
+                        Spacer(minLength: 4 * S)
+                        Text("today").frame(width: 44 * S, alignment: .trailing)
+                        Text("last hour").frame(width: 56 * S, alignment: .trailing)
+                    }
+                    .foregroundStyle(palette.dim2)
+                    ForEach(Array(t.threads.prefix(4).enumerated()), id: \.offset) { _, th in
+                        HStack(spacing: 0) {
+                            Text(th.title).lineLimit(1).truncationMode(.tail)
+                            Spacer(minLength: 4 * S)
+                            Text(Fmt.dollars(th.todayUsd)).fontWeight(.semibold)
+                                .frame(width: 44 * S, alignment: .trailing)
+                            Text(th.lastHourUsd >= 0.5 ? Fmt.dollars(th.lastHourUsd) : "–")
+                                .foregroundStyle(th.lastHourUsd > (perDay ?? .infinity) / 24 ? palette.amber : palette.dim)
+                                .frame(width: 56 * S, alignment: .trailing)
+                        }
+                    }
+                }
+                .font(.system(size: 10 * S))
+                .hoverTip("Spend per thread today and in the last-hour bar, estimated from this Mac's transcripts and scaled to the meter. Subagents count against their parent thread. Amber: one thread alone is over the hourly pace the month allows.", tapToggles: false)
+            }
         }
         .padding(.top, 6 * S)
         .overlay(alignment: .top) { Rectangle().fill(palette.line).frame(height: 1 * S) }
@@ -144,7 +180,7 @@ private struct SpendChartsContent: View {
         }
         return VStack(spacing: 1 * S) {
             BarChart(bars: bars, color: palette.claude, line: perDay.map { $0 / 24 }, lineColor: palette.amber,
-                     height: 40 * S)
+                     height: 34 * S)
             HStack(spacing: 0) {
                 ForEach([0, 6, 12, 18], id: \.self) { h in
                     Text(h == 0 ? "0h" : "\(h)").frame(maxWidth: .infinity, alignment: .leading)

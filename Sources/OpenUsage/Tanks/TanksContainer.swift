@@ -39,7 +39,9 @@ final class TanksContainer {
         self.config = config
         let cursorFeed = CursorAdminFeed(keychainService: config.cursorAdminKeyKeychainService)
         var sources: [TankSource] = []
-        for slot in AccountSlot.allCases {
+        // While Claude account switching is off (Enterprise plan), the admin Claude account is not
+        // used, so it is neither polled nor shown (his ask 2026-12-19). It returns with switching.
+        for slot in AccountSlot.allCases where slot == .primary || !TanksConfig.claudeSwitchingDisabled {
             sources.append(ClaudeTankSource(account: config.account(TankAccountID(vendor: .claude, slot: slot)), config: config))
         }
         for slot in AccountSlot.allCases {
