@@ -130,6 +130,10 @@ private struct VendorColumn: View {
                 AccountBlock(state: state, palette: palette)
             }
             Spacer(minLength: 4 * S)
+            if vendor == .claude {
+                ClaudeSpendCharts(palette: palette,
+                                  activeEmail: states.first(where: \.isActive)?.account.email)
+            }
             paidLine(states)
         }
         .padding(.horizontal, 12 * S)
