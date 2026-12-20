@@ -95,14 +95,14 @@ private struct SpendChartsContent: View {
             HStack(spacing: 0) {
                 Text("today ").foregroundStyle(palette.dim)
                 Text(Fmt.dollars(t.spentUsd)).fontWeight(.semibold)
-                Text("  last hour ").foregroundStyle(palette.dim)
+                Text("  this hour ").foregroundStyle(palette.dim)
                 Text(Fmt.dollars(t.lastHourUsd)).fontWeight(.semibold)
                 Spacer(minLength: 4 * S)
             }
             .font(.system(size: 11 * S))
             // No forecast for the rest of the day (his ruling 2026-12-19: the load is very uneven,
             // so draw only what is known).
-            .hoverTip("Spent since midnight PST and in the last 60 minutes.\(staleNote)", tapToggles: false)
+            .hoverTip("Spent since midnight PST and in the current clock hour so far.\(staleNote)", tapToggles: false)
 
             todayChart(t, perDay: perDay)
 
@@ -133,7 +133,7 @@ private struct SpendChartsContent: View {
                         Text("thread")
                         Spacer(minLength: 4 * S)
                         Text("today").frame(width: 44 * S, alignment: .trailing)
-                        Text("last hour").frame(width: 56 * S, alignment: .trailing)
+                        Text("this hour").frame(width: 56 * S, alignment: .trailing)
                     }
                     .foregroundStyle(palette.dim2)
                     ForEach(Array(t.threads.prefix(4).enumerated()), id: \.offset) { _, th in
@@ -149,7 +149,7 @@ private struct SpendChartsContent: View {
                     }
                 }
                 .font(.system(size: 10 * S))
-                .hoverTip("Spend per thread today and in the last-hour bar, estimated from this Mac's transcripts and scaled to the meter. Subagents count against their parent thread. Amber: one thread alone is over the hourly pace the month allows.", tapToggles: false)
+                .hoverTip("Spend per thread today and in the current clock hour, estimated from this Mac's transcripts and scaled to the meter. Subagents count against their parent thread. Amber: one thread alone is over the hourly pace the month allows.", tapToggles: false)
             }
         }
         .padding(.top, 6 * S)
@@ -163,14 +163,14 @@ private struct SpendChartsContent: View {
 
     private func todayChart(_ t: SpendSeries.Today, perDay: Double?) -> some View {
         var bars: [BarChart.Bar] = []
-        // Rolling 60-minute bins ending at the latest meter reading, so the last solid bar is the
-        // headline's "last hour" (his catch 2026-12-19); the first bin, from midnight, is short.
+        // Clock-hour bins from midnight (his ruling 2026-12-19); the last bar is the current hour so
+        // far and matches the headline's "this hour".
         for (h, v) in t.hours.enumerated() {
             let est = (t.hourSources.indices.contains(h) ? t.hourSources[h] : "meter") == "estimate"
             let range = t.hourLabels.indices.contains(h) ? t.hourLabels[h] : Self.hourLabel(h)
             let last = h == t.hours.count - 1
             bars.append(.init(value: v, opacity: est ? 0.55 : 1,
-                              tip: "\(range): \(Fmt.dollars(v))\(last ? " (last hour)" : "")\(est ? " (estimated)" : "")"))
+                              tip: "\(range): \(Fmt.dollars(v))\(last ? " (this hour so far)" : "")\(est ? " (estimated)" : "")"))
         }
         // Empty slots for the hours still to come keep the 0-24 h axis in place.
         for _ in 0..<max(0, 24 - bars.count) {
